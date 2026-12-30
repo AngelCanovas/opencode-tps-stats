@@ -1,0 +1,14 @@
+id = "tps-history"
+name = "TPS History"
+version = "1.0.0"
+contract = "1.22"
+entry = "init.js"
+description = "Live tok/s, subagent speed and hourly throughput history for OpenCode Desktop"
+
+[[stores]]
+name = "samples"
+scope = "global"
+
+[[stores]]
+name = "settings"
+scope = "global"
