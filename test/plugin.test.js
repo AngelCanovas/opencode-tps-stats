@@ -226,7 +226,7 @@ function createHarness(shared = {}) {
       if (name === "Servers") {
         return { Current: () => activeServer, Changed: serversChanged };
       }
-      if (name === "Composer") return { Model: () => shared.model, Directory: () => "/demo project" };
+      if (name === "Composer") return { Model: () => shared.model, PickerChanged: shared.picker, Directory: () => "/demo project" };
       if (name === "Sessions") {
         return {
           List: (options) => {
@@ -252,13 +252,7 @@ function createHarness(shared = {}) {
           Memory: (key, fallback) => store(memories, key, fallback),
         };
       }
-      if (name === "Http") {
-        return {
-          FetchAsync: (request) => typeof shared.fetchAsync === "function"
-            ? shared.fetchAsync(request)
-            : Promise.reject(new Error("no Http mock")),
-        };
-      }
+      if (name === "Http") throw Error("GUI does not declare network access");
       if (name === "Layout") {
         return {
           OpenPanel: (id) => opened.push(id),
@@ -496,6 +490,9 @@ function ended(h, tokens, opts = {}) {
 test("metadata, manifest and locale catalogs are consistent", () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
   const toml = fs.readFileSync(path.join(ROOT, "gui", "plugin.toml"), "utf8");
+  assert.equal(pkg.exports["."], "./server/index.mjs");
+  assert.ok(pkg.files.includes("server"));
+  assert.doesNotMatch(toml, /^capabilities\s*=/m);
   assert.equal(pkg.exports["./gui-experimental"], "./gui/plugin.toml");
   assert.match(toml, /^id = "tps-history"$/m);
   assert.match(toml, new RegExp(`^version = "${pkg.version.replace(/\./g, "\\.")}"$`, "m"));
@@ -1901,7 +1898,7 @@ test("Go quota follows speed in the prompt toolbar with warning/danger colors, p
   const go = {
     rolling: { percent: 40, limited: false, resetsAt: now + 60000 },
     weekly: { percent: 60, limited: false, resetsAt: now + 86400000 },
-    monthly: { percent: 50, limited: false, resetsAt: now + 2592000000 },
+    monthly: { percent: 50, limited: false, resetsAt: now + 31 * 86400000 },
   };
   let reads = 0;
   const shared = {
@@ -2348,52 +2345,191 @@ test("records completed compactions with expandable history details", async (t) 
   h2.dispose();
 });
 
-test("falls back to the Go usage API with the provider key when host usage is signed out", async (t) => {
+test("Go without Console meters never requests provider settings or external HTTP", (t) => {
+  const calls = [];
+  const h = createHarness({
+    model: { providerId: "opencode-go" },
+    resource(path) {
+      calls.push(path);
+      return { status: "ready", json: { data: null } };
+    },
+  });
+  t.after(() => h.dispose());
+  assert.equal(toolbarSlot(h).render(h.view, { sessionId: "ses_1" }), null);
+  assert.deepEqual(calls, ["/api/experimental/usage/limits?location%5Bdirectory%5D=%2Fdemo%20project"]);
+});
+
+async function quotaHooks(emit) {
+  const server = (await import("../server/index.mjs")).default;
+  const hooks = new Map();
+  await server.setup({
+    rpc: { register: async (rpc) => {
+      assert.deepEqual(rpc.methods, {});
+      return { events: { emit: (name, data) => emit(`rpc.${rpc.id}.${name}`, data) } };
+    } },
+    session: { hook: async (name, fn, options) => hooks.set(`${options.providerID}:${name}`, fn) },
+  });
+  return async (providerID, payload) => {
+    const transport = "frame" in payload ? "experimental.ws.receive" : "http.response";
+    const hook = hooks.get(`${providerID}:${transport}`);
+    assert.ok(hook, `${providerID} ${transport}`);
+    await hook({ sessionID: "ses_1", model: { providerID }, ...payload });
+  };
+}
+
+test("ChatGPT headers and Claude Agent step metadata reach the selected session without keys, bodies or persistence", async (t) => {
+  const now = makeT0();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now });
+  const model = { providerId: "openai" };
+  const h = createHarness({ model });
+  t.after(() => h.dispose());
+  const emitted = [];
+  const observe = await quotaHooks((type, data) => {
+    emitted.push(data);
+    h.emit(type, data);
+  });
+  const show = (sessionId = "ses_1") => collectText(toolbarSlot(h).render(h.view, { sessionId }));
+  const reset = (now + 60000) / 1000;
+  const response = new Response("private response", { headers: {
+    "x-codex-primary-used-percent": "0",
+    "x-codex-primary-window-minutes": "300",
+    "x-codex-primary-reset-at": String(reset),
+    "x-codex-secondary-used-percent": "81",
+    "x-codex-secondary-window-minutes": "10080",
+    "x-codex-secondary-reset-at": String(reset + 3600),
+    "x-private": "not for events",
+  } });
+  await observe("openai", { response });
+  assert.equal(response.bodyUsed, false);
+  assert.deepEqual(emitted, [{
+    sessionID: "ses_1", providerID: "openai",
+    short: { percent: 0, resetsAt: reset * 1000 }, week: { percent: 81, resetsAt: (reset + 3600) * 1000 },
+  }]);
+  assert.deepEqual(show(), ["0% 5h", "·", "81% 7d"]);
+  assert.deepEqual(show("ses_2"), []);
+  h.setActiveServer("other");
+  assert.deepEqual(show(), []);
+  h.setActiveServer("local");
+  model.providerId = "claude-agent";
+  assert.deepEqual(show(), []);
+  h.emit("session.step.ended", {
+    sessionID: "ses_1", assistantMessageID: "msg_claude",
+    native: { "claude-agent": { rateLimit: {
+      rateLimitType: "five_hour", status: "allowed", overageStatus: "rejected",
+      unifiedWindows: {
+        five_hour: { utilization: 0.35, resetsAt: reset },
+        seven_day: { utilization: 1, resetsAt: reset + 3600 },
+      },
+    } } },
+  });
+  assert.deepEqual(show(), ["35% 5h", "·", "100% 7d"]);
+  const settings = h.stores.get("settings");
+  settings.Set({ ...settings.Get(), pill: true });
+  assert.match(pillPopoverText(h, "ses_1"), /35% 5h/);
+  assert.deepEqual(collectText(capsuleNode(h, "ses_1")), ["35% 5h", " · ", "100% 7d"]);
+  settings.Set({ ...settings.Get(), pill: false });
+  t.mock.timers.tick(60001);
+  assert.deepEqual(show(), ["100% 7d"]);
+  model.providerId = "openai";
+  assert.deepEqual(show(), ["81% 7d"]);
+  h.emit("credential.switched", {});
+  assert.deepEqual(show(), []);
+  for (const store of h.stores.values()) assert.doesNotMatch(JSON.stringify(store.Get()), /resetsAt|providerID/);
+});
+
+test("Claude Agent accepts zero and single windows, rejecting missing or invalid utilization", (t) => {
+  const now = makeT0();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now });
+  const h = createHarness({ model: { providerId: "claude-agent" } });
+  t.after(() => h.dispose());
+  const resetsAt = now / 1000 + 300;
+  const report = (rateLimit) => h.emit("session.step.ended", {
+    sessionID: "ses_1", assistantMessageID: "msg_c", native: { "claude-agent": { rateLimit } },
+  });
+  const show = () => collectText(toolbarSlot(h).render(h.view, { sessionId: "ses_1" }));
+  report({ rateLimitType: "five_hour", resetsAt, status: "allowed" });
+  report({ unifiedWindows: { five_hour: { utilization: "0.7", resetsAt }, seven_day: { utilization: 2, resetsAt } } });
+  assert.deepEqual(show(), []);
+  report({ rateLimitType: "five_hour", status: "allowed", unifiedWindows: { five_hour: { utilization: 0, resetsAt } } });
+  assert.deepEqual(show(), ["0% 5h"]);
+  report({ rateLimitType: "seven_day", utilization: 0.52, resetsAt });
+  assert.deepEqual(show(), ["0% 5h", "·", "52% 7d"]);
+  h.emit("credential.switched", {});
+  assert.deepEqual(show(), []);
+});
+
+test("Codex WebSocket reads only quota frames and labels a weekly-only primary by duration", async (t) => {
+  const now = makeT0();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now });
+  const h = createHarness({ model: { providerId: "openai" } });
+  t.after(() => h.dispose());
+  const observe = await quotaHooks(h.emit);
+  const primary = { used_percent: 67, window_minutes: 10080, reset_at: now / 1000 + 500 };
+  const frame = JSON.stringify({ type: "codex.rate_limits", rate_limits: { primary } });
+  await observe("openai", { frame });
+  const show = () => collectText(toolbarSlot(h).render(h.view, { sessionId: "ses_1" }));
+  assert.deepEqual(show(), ["67% 7d"]);
+  withInline(h);
+  startStep(h, { started: now });
+  firstToken(h, { ts: now });
+  t.mock.timers.tick(500);
+  h.emit("session.text.delta", { sessionID: "ses_1", assistantMessageID: "msg_1", delta: "abcdefgh" });
+  const inline = () => collectText(h.slots[0].render(h.view, { sessionId: "ses_1", messageId: "msg_1" }));
+  assert.deepEqual(inline(), ["67% 7d", " · ", "~4 tok/s"]);
+  h.stores.get("settings").Set({ ...h.stores.get("settings").Get(), quota: false });
+  assert.deepEqual(inline(), ["~4 tok/s"]);
+});
+
+test("provider changes invalidate the cached toolbar and keep quota windows separate", (t) => {
+  const now = makeT0();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now });
+  const picker = createSignal();
+  const model = { providerId: "openai" };
+  const h = createHarness({ model, picker });
+  t.after(() => h.dispose());
+  const emit = (fields) => h.emit("rpc.tps-stats.quota", { sessionID: "ses_1", providerID: "openai", ...fields });
+  const show = () => collectText(toolbarSlot(h).render(h.view, { sessionId: "ses_1" }));
+  emit({ short: { percent: 99.8, resetsAt: now + 60000 } });
+  assert.deepEqual(show(), ["99% 5h"]);
+  const before = toolbarSlot(h);
+  model.providerId = "anthropic";
+  picker.Fire();
+  assert.notEqual(toolbarSlot(h), before);
+  assert.deepEqual(show(), []);
+  model.providerId = "openai";
+  picker.Fire();
+  assert.deepEqual(show(), ["99% 5h"]);
+  h.emit("credential.updated", {});
+  assert.deepEqual(show(), []);
+});
+
+test("bad windows, unrelated limits and broken event consumers cannot affect a response", async (t) => {
   const now = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now });
   const calls = [];
-  const shared = {
-    model: { providerId: "opencode-go" },
-    resource(path, version, items, options) {
-      assert.equal(options.server, "local");
-      if (path.startsWith("/api/experimental/usage/limits")) {
-        return { status: "ready", json: { data: null } };
-      }
-      assert.equal(path, "/api/provider/opencode-go");
-      return { status: "ready", json: { data: { settings: { apiKey: "go-test-key" } } } };
-    },
-    fetchAsync(request) {
-      calls.push(request);
-      return Promise.resolve({
-        ok: true, status: 200,
-        json: { usage: {
-          rolling: { status: "ok", percent: 4, resetsAt: new Date(now + 60000).toISOString() },
-          weekly: { status: "rate-limited", percent: 60, resetsAt: new Date(now + 86400000).toISOString() },
-          monthly: { status: "ok", percent: 20, resetsAt: new Date(now + 172800000).toISOString() },
-        } },
-      });
-    },
-  };
-  const h = createHarness(shared);
-  const tree = () => toolbarSlot(h).render(h.view, { sessionId: "ses_1" });
-  finishStep(h, t, {}, 20, 1000);
-  assert.deepEqual(collectText(tree()), ["20 tok/s"]);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].url, "https://opencode.ai/zen/go/v1/usage");
-  assert.equal(calls[0].headers.Authorization, "Bearer go-test-key");
-  assert.match(calls[0].headers["User-Agent"], /^opencode\//);
-  assert.deepEqual(collectText(tree()), ["20 tok/s", "4% 5h", "·", "60% 7d", "·", "20% 30d"]);
-  const weekly = findNodes(tree(), (n) => n.type === "text" && n.children[0] === "60% 7d")[0];
-  assert.equal(weekly.props.color, "status-danger");
-  // Repeated renders inside the same minute reuse the fetched meters.
-  t.mock.timers.tick(1000);
-  tree();
-  assert.equal(calls.length, 1);
-  for (const [, store] of h.stores) {
-    assert.ok(!JSON.stringify(store.Get()).includes("go-test-key"), "provider key must never be persisted");
+  const observe = await quotaHooks((...args) => { calls.push(args); throw Error("closed"); });
+  const primary = { used_percent: 40, window_minutes: 300, reset_at: now / 1000 + 600 };
+  const send = (window, extra) => observe("openai", { frame: JSON.stringify({
+    type: "codex.rate_limits", rate_limits: { primary: window }, ...extra,
+  }) });
+  await observe("openai", { frame: '{"type":"codex.rate_limits"' });
+  await send(primary, { type: "response.output_text.delta" });
+  await send(primary, { metered_limit_name: "other" });
+  for (const patch of [{ used_percent: null }, { used_percent: "" }, { used_percent: -1 }, { used_percent: 101 },
+    { reset_at: now / 1000 }, { reset_at: now }, { window_minutes: 60 }]) {
+    await send({ ...primary, ...patch });
   }
-  h.dispose();
+  await observe("openai", { response: { headers: new Headers({ "x-ratelimit-limit-requests": "1000" }) } });
+  // Ordinary API rate limits do not represent subscription windows.
+  assert.equal(calls.length, 0);
+  await send(primary);
+  assert.equal(calls.length, 1);
+  const h = createHarness({ model: { providerId: "openai" } });
+  t.after(() => h.dispose());
+  const bad = { providerID: "openai", sessionID: "ses_1", short: { percent: 500, resetsAt: now + 1000 } };
+  h.emit("rpc.tps-stats.quota", bad);
+  h.emit("rpc.tps-stats.quota", { ...bad, short: { percent: 50, resetsAt: now - 1 } });
+  assert.equal(toolbarSlot(h).render(h.view, { sessionId: "ses_1" }), null);
 });
 
 test("panel header shows context cache usage percent and used / model total", (t) => {

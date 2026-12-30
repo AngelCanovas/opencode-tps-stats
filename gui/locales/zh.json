@@ -97,7 +97,7 @@
   "panel.hideDetails": "隐藏 {{name}} 的详情",
   "pill.quota": "订阅配额",
   "settings.quota.title": "显示订阅配额",
-  "settings.quota.description": "在 tok/s 左侧显示所选 OpenCode Go 套餐的 5 小时、每周和 30 天用量；超过 75% 变黄，用尽变红",
+  "settings.quota.description": "显示 ChatGPT、Claude Agent 或 OpenCode Go 提供的用量信息。超过 75% 时显示黄色，额度耗尽时显示红色。",
   "settings.interval.title": "图表间隔",
   "settings.interval.description": "每个柱、蜡烛或点的时间长度：图表显示最近 48 个区间",
   "quota.short": "{{percent}}% 5小时",

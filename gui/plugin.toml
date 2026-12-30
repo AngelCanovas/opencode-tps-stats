@@ -1,9 +1,9 @@
 id = "tps-history"
 name = "TPS Stats"
-version = "1.4.3"
+version = "1.5.0"
 contract = "1.22"
 entry = "init.js"
-description = "Prompt and chat tok/s, Go quota and a multi-interval interactive throughput chart for OpenCode Desktop"
+description = "Live tok/s, ChatGPT, Claude Agent and OpenCode Go quota, and an interactive throughput chart for OpenCode Desktop"
 
 [[stores]]
 name = "samples"

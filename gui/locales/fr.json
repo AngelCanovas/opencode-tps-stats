@@ -101,7 +101,7 @@
   "panel.hideDetails": "Masquer les détails de {{name}}",
   "pill.quota": "Quota de l’abonnement",
   "settings.quota.title": "Afficher le quota de l’abonnement",
-  "settings.quota.description": "Affiche l’utilisation 5h, hebdomadaire et 30 jours du forfait OpenCode Go sélectionné à gauche de tok/s ; jaune au-delà de 75 %, rouge une fois épuisé",
+  "settings.quota.description": "Afficher la consommation de ChatGPT, Claude Agent ou OpenCode Go si disponible. Jaune au-delà de 75 %, rouge une fois le quota épuisé.",
   "settings.interval.title": "Intervalle du graphique",
   "settings.interval.description": "Durée de chaque barre, bougie ou point : le graphique affiche les 48 derniers intervalles",
   "quota.short": "{{percent}}% 5h",

@@ -18,10 +18,12 @@ Do not open a public issue for security problems. You can expect an acknowledgem
 
 ## Scope and design
 
-This plugin runs inside OpenCode Desktop:
+TPS Stats has a Desktop UI and an OpenCode server component. Only install server plugins you trust.
 
-- no telemetry, and no third-party or provider requests except the OpenCode Go usage check below; no external dependencies;
-- when Go is selected, the host reads `/api/experimental/usage/limits` from the connected OpenCode server for the current directory. If that returns no Go meters (API-key Go installs), the plugin reads the local provider key from `/api/provider/opencode-go` in memory only and calls `https://opencode.ai/zen/go/v1/usage` via the host HTTP service with a 10s timeout. The key and response are never persisted or logged; only valid, unexpired percentages and in-memory warning colors/pulse are kept;
+- no telemetry, direct provider requests, credential access or external dependencies;
+- the GUI reads Go meters from the connected server’s `/api/experimental/usage/limits` resource. It never requests provider settings;
+- server hooks observe Codex HTTP quota headers and WebSocket limit events. The GUI reads Claude Agent usage from step metadata. They do not consume HTTP bodies or modify requests or responses. Ephemeral quota events carry only session ID, provider ID, percentages and reset times. Subscribed clients may receive them even when the GUI display is off. Remove or disable the package to stop the hooks;
+- quota snapshots are held in memory and cleared on account changes;
 - no privileged capabilities declared in `gui/plugin.toml`;
 - no dynamic code evaluation, HTML injection or custom CSS;
 - all event payloads and persisted samples are validated, reconstructed from expected fields and bounded before use;

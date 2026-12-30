@@ -22,14 +22,7 @@ The suite runs with Node's built-in test runner and mocks the OpenCode GUI plugi
 
 ### Try it in OpenCode Desktop
 
-```sh
-# option A: plugin-dir for one launch (if your build supports it)
-opencode-desktop --plugin-dir "$PWD/gui"
-
-# option B: install into the plugins discovery folder
-mkdir -p ~/.config/opencode/plugins/opencode-tps-stats
-cp -r gui/. ~/.config/opencode/plugins/opencode-tps-stats/
-```
+Follow [Local development](README.md#local-development) to load both the server and GUI from a single checkout. Copying only `gui/` omits ChatGPT subscription events.
 
 Open **Settings → Extensions → Plugins** to approve/reload it if needed, then use a session and press `Ctrl+Alt+S` (`⌘⌥S` on macOS) or run `/speed` to toggle the Token stats panel. Restart the app after replacing a plugin folder.
 
@@ -38,7 +31,7 @@ Open **Settings → Extensions → Plugins** to approve/reload it if needed, the
 If you have the OpenCode dev desktop binary available:
 
 ```sh
-opencode-dev --plugin-index
+opencode-dev --plugin-index --scene streaming --size 1440x900 --at 1.4 --tree /tmp/tps-stats-tree.json
 opencode-dev --scene streaming --size 1440x900 --at 1.4 --snap /tmp/tps-stats.png
 ```
 
@@ -51,7 +44,7 @@ The streaming scene should show `~tok/s` beside the prompt model. Enable **Live 
 - **Localization**: every user-visible string uses `I18n.T`, `I18n.Number` or `I18n.Date`. When adding a key, update all nine catalogs in `gui/locales/` with matching placeholders; `ja`, `zh` and `zht` only need `.other` plural forms. The test suite checks parity.
 - **Settings**: expose options in Settings → TPS Stats and the Token stats panel under descriptive names. Keep interval and style above the chart and persist disclosure preferences in the panel.
 - **Measurements and data safety**: follow the invariants in [`AGENTS.md`](AGENTS.md) — ordered server timestamps for history, rolling window for live estimates, weighted aggregates, bounded and reconstructed stored samples, hashed server scopes and no raw addresses. Add tests for malformed input and edge cases.
-- **No new capabilities**: quota uses the host Go usage resource first and the in-memory provider-key fallback to the OpenCode Go usage endpoint only when host usage lacks Go meters. Avoid other network requests, telemetry, privileged capabilities and runtime dependencies; never persist or log provider keys.
+- **No new capabilities**: use Console usage for Go and passive server quota events for ChatGPT and native step metadata for Claude Agent. Never request credentials, log payloads, change model traffic, call providers or add telemetry.
 
 ## Tests and fixtures
 

@@ -97,7 +97,7 @@
   "panel.hideDetails": "{{name}} の詳細を隠す",
   "pill.quota": "サブスクリプション使用量",
   "settings.quota.title": "サブスクリプションの使用量を表示",
-  "settings.quota.description": "選択中の OpenCode Go プランの5時間・週間・30日間の使用率を tok/s の左に表示。75%超は黄色、上限到達は赤",
+  "settings.quota.description": "ChatGPT、Claude Agent、OpenCode Go の使用率を取得できる場合に表示します。75% を超えると黄色、上限に達すると赤色になります。",
   "settings.interval.title": "グラフの間隔",
   "settings.interval.description": "各バー・ローソク・点の時間幅。直近48区間を表示します",
   "quota.short": "{{percent}}% 5時間",

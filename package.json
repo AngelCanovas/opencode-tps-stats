@@ -1,7 +1,7 @@
 {
   "name": "opencode-tps-stats",
-  "version": "1.4.3",
-  "description": "OpenCode Desktop plugin with prompt and chat tok/s, OpenCode Go quota, fixed pills, compaction stats and a multi-interval interactive speed chart.",
+  "version": "1.5.0",
+  "description": "OpenCode Desktop token speed, ChatGPT, Claude Agent and OpenCode Go quota, subagent activity and interactive throughput history.",
   "license": "MIT",
   "author": "Angel C. (https://github.com/AngelCanovas)",
   "homepage": "https://github.com/AngelCanovas/opencode-tps-stats#readme",
@@ -32,12 +32,14 @@
   ],
   "files": [
     "gui",
+    "server",
     "README.md",
     "LICENSE",
     "CHANGELOG.md",
     "SECURITY.md"
   ],
   "exports": {
+    ".": "./server/index.mjs",
     "./gui-experimental": "./gui/plugin.toml"
   },
   "scripts": {

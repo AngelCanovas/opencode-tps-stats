@@ -59,7 +59,6 @@ module.exports = plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server");
   const Servers = ctx.GetService("Servers");
   const Composer = ctx.GetService("Composer");
-  const Http = ctx.GetService("Http");
   const Sessions = ctx.GetService("Sessions");
   const Models = ctx.GetService("Models");
   const Popover = ctx.GetService("Popover");
@@ -109,6 +108,7 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   function updateSettings(patch) {
+    if (patch.quota === false) quotas.clear();
     settings.Set({ ...getSettings(), ...patch });
     changed.Fire();
   }
@@ -266,14 +266,74 @@ module.exports = plugin.defineWindow((ctx) => {
     changed.Fire();
   }
 
-  // Same read-only route as Desktop's Usage dialog. Only Go exposes these two windows.
+  // Live-only server events. Keep only the selected account's bounded session
+  // snapshots, never a request, a response, or a provider credential.
+  const quotas = new Map();
   let accountVersion = 0;
+  let quotaDataVersion = 0;
+  let quotaSource;
   for (const event of ["credential.switched", "credential.updated", "integration.updated"]) {
     subscribe(event, () => {
+      quotas.clear();
+      quotaSource = null;
       accountVersion++;
+      quotaDataVersion++;
       changed.Fire();
     });
   }
+
+  function validMeter(meter, minutes) {
+    const now = Date.now();
+    return Number.isFinite(meter?.percent) && meter.percent >= 0 && meter.percent <= 100 &&
+      Number.isSafeInteger(meter.resetsAt) && meter.resetsAt > now && meter.resetsAt <= now + (minutes + 5) * 60000;
+  }
+
+  function quotaKey(server, sid, provider) {
+    return `${liveKey(server, sid)}\u0000${provider}`;
+  }
+
+  function cacheQuota(server, sid, provider, short, week) {
+    if (!getSettings().quota || !isId(sid)) return;
+    const key = quotaKey(server, sid, provider);
+    const snapshot = { ...quotas.get(key) };
+    let updated = false;
+    for (const [name, meter, minutes] of [["rolling", short, 300], ["weekly", week, 10080]]) {
+      if (!validMeter(meter, minutes)) continue;
+      snapshot[name] = { percent: meter.percent, resetsAt: meter.resetsAt, limited: meter.limited === true };
+      updated = true;
+    }
+    if (!updated) return;
+    quotas.delete(key);
+    if (quotas.size >= MAX_SESSIONS) quotas.delete(quotas.keys().next().value);
+    quotas.set(key, snapshot);
+    quotaDataVersion++;
+    changed.Fire();
+  }
+
+  subscribe("rpc.tps-stats.quota", (event) => {
+    const data = event?.data;
+    if (event?.type !== "rpc.tps-stats.quota" || data?.providerID !== "openai") return;
+    cacheQuota(serverKeyOf(event), data.sessionID, "openai", data.short, data.week);
+  });
+
+  // Claude Code makes its own requests. OpenCode copies the latest SDK limit
+  // event into the step's native metadata. Reset timestamps are Unix seconds.
+  function claudeMeter(info, name) {
+    const current = info.rateLimitType === name;
+    const meter = info.unifiedWindows?.[name] ?? (current ? info : null);
+    if (!Number.isFinite(meter?.utilization) || !Number.isSafeInteger(meter.resetsAt)) return null;
+    return {
+      percent: meter.utilization * 100,
+      resetsAt: meter.resetsAt * 1000,
+      limited: current && info.status === "rejected",
+    };
+  }
+
+  // Rune can keep the previous toolbar tree when the selected provider changes.
+  Composer.PickerChanged?.Connect(() => {
+    quotaDataVersion++;
+    changed.Fire();
+  });
 
   function quotaVersion() {
     return `${accountVersion}:${Math.floor(Date.now() / 60000)}`;
@@ -286,7 +346,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const QUOTA_FLASH = [0.55, 1, 0.35, 1, 0.55, 1];
 
   function quotaLevel(window) {
-    if (window.limited || window.percent >= 100) return 2;
+    if (window.limited === true || window.percent >= 100) return 2;
     if (window.percent > 75) return 1;
     return 0;
   }
@@ -312,12 +372,26 @@ module.exports = plugin.defineWindow((ctx) => {
     return `${locale}:${key}:${percent}`;
   }
 
-  function quotaBuild(rolling, weekly, monthly) {
-    const parts = [
-      { key: "short", percent: rolling.percent, level: quotaLevel(rolling) },
-      { key: "week", percent: weekly.percent, level: quotaLevel(weekly) },
-      { key: "month", percent: monthly.percent, level: quotaLevel(monthly) },
-    ];
+  function quotaBuild(source, rolling, weekly, monthly) {
+    if (source !== quotaSource) {
+      quotaSource = source;
+      for (const timer of quotaTimers.values()) clearInterval(timer);
+      quotaTimers.clear();
+      for (const key of Object.keys(quotaLevels)) {
+        quotaLevels[key] = null;
+        quotaFlash[key] = 1;
+      }
+    }
+    const parts = [];
+    for (const [key, meter, minutes] of [["short", rolling, 300], ["week", weekly, 10080], ["month", monthly, 31 * 24 * 60]]) {
+      if (!validMeter(meter, minutes)) {
+        quotaLevels[key] = null;
+        continue;
+      }
+      // Preserve 100% for exhausted windows even when the provider uses fractions.
+      const percent = meter.percent < 100 ? Math.min(99, Math.round(meter.percent)) : 100;
+      parts.push({ key, percent, level: quotaLevel(meter) });
+    }
     for (const part of parts) {
       const previous = quotaLevels[part.key];
       if (previous !== null && part.level > previous) flashQuota(part.key);
@@ -336,113 +410,25 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   function goQuota(server, version) {
-    if (!version) return undefined;
     const dir = Composer.Directory();
-    if (!dir || !Server.IsLive()) return undefined;
+    if (!dir || !Server.IsLive()) return null;
     const path = `/api/experimental/usage/limits?location%5Bdirectory%5D=${Server.EncodeUri(dir)}`;
-    const now = Date.now();
-    let res;
     try {
-      res = Server.Resource(path, version, false, { server });
-    } catch {
-      return [];
-    }
-    if (res?.status === "loading") return undefined;
-    if (res?.status !== "ready") return [];
-    const go = (res.json?.data || res.json)?.go;
-    const valid = (w) => Number.isFinite(w?.percent) && w.percent >= 0 && w.percent <= 100 &&
-      Number.isFinite(w.resetsAt) && w.resetsAt > now;
-    if (!valid(go?.rolling) || !valid(go?.weekly) || !valid(go?.monthly)) return [];
-    return quotaBuild(go.rolling, go.weekly, go.monthly);
-  }
-
-  // API-key OpenCode Go installs have no Console session, so host usage has no go meters.
-  // Read the provider key from the local server in memory only and query OpenCode Go usage.
-  let quotaDataVersion = 0;
-  const directQuotas = new Map();
-  function directQuota(server, version) {
-    if (!version || !Server.IsLive() || !Http || typeof Http.FetchAsync !== "function") return null;
-    let entry = directQuotas.get(server);
-    if (!entry) {
-      entry = { version: null, failedVersion: null, pending: false, rolling: null, weekly: null, monthly: null };
-      if (directQuotas.size >= 8) directQuotas.delete(directQuotas.keys().next().value);
-      directQuotas.set(server, entry);
-    }
-    const now = Date.now();
-    if (entry.rolling && entry.weekly && entry.monthly && entry.rolling.resetsAt > now && entry.weekly.resetsAt > now && entry.monthly.resetsAt > now) {
-      return quotaBuild(entry.rolling, entry.weekly, entry.monthly);
-    }
-    if (entry.version === version || entry.failedVersion === version || entry.pending) return null;
-    let res;
-    try {
-      res = Server.Resource("/api/provider/opencode-go", version, false, { server });
-    } catch {
-      entry.failedVersion = version;
-      return null;
-    }
-    if (res?.status === "loading") return null;
-    if (res?.status !== "ready") {
-      entry.failedVersion = version;
-      return null;
-    }
-    const key = res.json?.data?.settings?.apiKey;
-    if (typeof key !== "string" || key.length < 8 || key.length > 4096) {
-      entry.failedVersion = version;
-      return null;
-    }
-    entry.pending = true;
-    const fetchVersion = version;
-    let userAgent = "opencode/2.7.0";
-    try {
-      const reported = Server.Version && Server.Version();
-      if (typeof reported === "string" && reported.length > 0 && reported.length < 40) {
-        userAgent = `opencode/${reported.replace(/^v/, "")}`;
-      }
+      const res = Server.Resource(path, version, false, { server });
+      if (res?.status === "ready") return (res.json?.data || res.json)?.go;
     } catch {}
-    const finished = () => { entry.pending = false; };
-    Promise.resolve()
-      .then(() => Http.FetchAsync({
-        url: "https://opencode.ai/zen/go/v1/usage",
-        headers: { Accept: "application/json", Authorization: `Bearer ${key}`, "User-Agent": userAgent },
-        timeout: 10,
-      }))
-      .then((answer) => {
-        if (!answer || !answer.ok) {
-          entry.failedVersion = fetchVersion;
-          return;
-        }
-        const usage = answer.json?.usage;
-        const meter = (raw) => {
-          if (!raw || typeof raw !== "object" || !Number.isFinite(raw.percent) || raw.percent < 0 || raw.percent > 100) return null;
-          const resetsAt = typeof raw.resetsAt === "number" ? raw.resetsAt : Date.parse(raw.resetsAt);
-          if (!Number.isFinite(resetsAt)) return null;
-          return { percent: raw.percent, limited: raw.status === "rate-limited", resetsAt };
-        };
-        const rolling = meter(usage?.rolling);
-        const weekly = meter(usage?.weekly);
-        const monthly = meter(usage?.monthly);
-        if (!rolling || !weekly || !monthly) {
-          entry.failedVersion = fetchVersion;
-          return;
-        }
-        entry.version = fetchVersion;
-        entry.failedVersion = null;
-        entry.rolling = rolling;
-        entry.weekly = weekly;
-        entry.monthly = monthly;
-        quotaDataVersion++;
-        changed.Fire();
-      })
-      .catch(() => { entry.failedVersion = fetchVersion; })
-      .then(finished);
     return null;
   }
 
-  function quotaFor(server) {
-    const version = server === activeServerKey() && Composer.Model()?.providerId === "opencode-go" ? quotaVersion() : null;
-    if (!version || !getSettings().quota) return { parts: [], text: "", version };
-    const host = goQuota(server, version);
-    const parts = !Array.isArray(host) ? [] : host.length ? host : (directQuota(server, version) || []);
+  function quotaFor(server, sid) {
+    const provider = Composer.Model()?.providerId;
+    const enabled = getSettings().quota && server === activeServerKey();
+    const version = enabled && (provider === "opencode-go" || provider === "openai" || provider === "claude-agent")
+      ? quotaVersion() : null;
+    if (!version) return { parts: [], text: "", version };
+    const source = quotaKey(server, sid, provider);
+    const meters = provider === "opencode-go" ? goQuota(server, version) : quotas.get(source);
+    const parts = quotaBuild(source, meters?.rolling, meters?.weekly, meters?.monthly);
     return { parts, text: parts.map((part) => part.text).join(" · "), version };
   }
 
@@ -503,13 +489,13 @@ module.exports = plugin.defineWindow((ctx) => {
     // Desktop calls its built-in server "sidecar" here and "local" on step events.
     const server = props?.server === "sidecar" ? "local" : normalizeServerKey(props?.server) || activeServerKey();
     const key = isId(props?.sessionId) ? sessionKey(server, props.sessionId) : "";
-    const quota = quotaFor(server);
+    const quota = quotaFor(server, props?.sessionId);
     const current = toolbarRate(server, props?.sessionId);
     toolbarTarget = {
       server, sid: props?.sessionId, current, pill: false, inline: false, quota: cur.quota,
       version: averages.Version(), quotaVersion: quota.version, pulse: quotaPulseVersion, data: quotaDataVersion,
     };
-    return view.Memo("tps-history-average", `${key}:${quota.text}:${current}:${averages.Version()}:${quotaPulseVersion}:${quotaDataVersion}:${I18n.Locale().id}`, () => {
+    return view.Memo("tps-history-average", `${key}:${quota.text}:${quota.parts.map((part) => part.level).join()}:${current}:${averages.Version()}:${quotaPulseVersion}:${quotaDataVersion}:${I18n.Locale().id}`, () => {
       const row = current == null && key && sessionTotals().find((x) => x.key === key);
       if (current == null && !row && !quota.text) return null;
       const speed = current ?? (row ? row.tokens * 1000 / row.ms : null);
@@ -999,7 +985,9 @@ module.exports = plugin.defineWindow((ctx) => {
     changed.Fire();
   });
 
-  listen("session.step.ended", (_event, d, s) => {
+  listen("session.step.ended", (_event, d, s, _now, _key, server) => {
+    const info = d.native?.["claude-agent"]?.rateLimit;
+    if (info) cacheQuota(server, d.sessionID, "claude-agent", claudeMeter(info, "five_hour"), claudeMeter(info, "seven_day"));
     if (!s) return;
     clearTimeout(s.timer);
     live.delete(s.key);
@@ -1468,14 +1456,14 @@ module.exports = plugin.defineWindow((ctx) => {
 
   function pillMenu(view, props) {
     const sid = props && props.sessionId;
+    const quota = quotaFor(activeServerKey(), sid);
     return view.Memo(
       "tps-history-pill-menu",
-      `${activeServerKey()}:${sid}:${changed.Version()}:${settings.Version()}:${samples.Version()}:${quotaFor(activeServerKey()).text}:${quotaPulseVersion}:${quotaDataVersion}:${I18n.Locale().id}`,
+      `${activeServerKey()}:${sid}:${changed.Version()}:${settings.Version()}:${samples.Version()}:${quota.text}:${quotaPulseVersion}:${quotaDataVersion}:${I18n.Locale().id}`,
       () => {
         const summary = liveSummary(sid);
         const { all, recent } = totals();
         const cur = summary.current;
-        const quota = quotaFor(activeServerKey());
         const divider = () => ui.box({ w: "full", h: 0.5, fill: "border-weak" });
         const items = [
           pillBlock(I18n.T("pill.live"), cur != null ? rate(cur) : I18n.T("panel.idle")),
@@ -1526,7 +1514,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const { recent } = totals();
     const cur = summary.current;
     const value = cur != null ? cur : recent.avg;
-    const quota = quotaFor(activeServerKey());
+    const quota = quotaFor(activeServerKey(), sid);
     const capsules = [];
     if (value != null || quota.text) {
       const speedLabel = value == null ? "" : I18n.T("pill.liveLabel", { value: pillRate(value) });
@@ -2125,7 +2113,7 @@ module.exports = plugin.defineWindow((ctx) => {
         render: (view, props) => {
           if (!props || !props.sessionId || props.completed || !getSettings().inline) return null;
           const active = activeServerKey();
-          const quota = quotaFor(active);
+          const quota = quotaFor(active, props.sessionId);
           return view.Memo(
             "tps-history-inline",
             `${active}:${props.sessionId}:${props.messageId}:${quota.text}:${quotaPulseVersion}:${quotaDataVersion}:${changed.Version()}:${settings.Version()}:${I18n.Locale().id}`,
@@ -2372,7 +2360,7 @@ module.exports = plugin.defineWindow((ctx) => {
             id: "tps-history-quota",
             title: I18n.T("settings.quota.title"),
             description: I18n.T("settings.quota.description"),
-            keywords: "quota usage limits 5h weekly rolling opencode go subscription",
+            keywords: "quota usage limits 5h weekly monthly opencode go chatgpt codex claude subscription",
           },
           {
             id: "tps-history-live",
@@ -2417,7 +2405,7 @@ module.exports = plugin.defineWindow((ctx) => {
   I18n.Changed.Connect(() => register());
 
   const clock = setInterval(() => {
-    if (readHistory().length || Composer.Model()?.providerId === "opencode-go") changed.Fire();
+    if (readHistory().length || quotas.size || Composer.Model()?.providerId === "opencode-go") changed.Fire();
   }, 60000);
 
   ctx.Disposing.Connect(() => {
@@ -2430,6 +2418,7 @@ module.exports = plugin.defineWindow((ctx) => {
     if (redrawTimer) clearTimeout(redrawTimer);
     for (const s of live.values()) clearTimeout(s.timer);
     live.clear();
+    quotas.clear();
     for (const reg of registrations) {
       if (reg && typeof reg.Withdraw === "function") reg.Withdraw();
     }

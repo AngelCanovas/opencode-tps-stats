@@ -101,7 +101,7 @@
   "panel.hideDetails": "Details für {{name}} ausblenden",
   "pill.quota": "Abo-Kontingent",
   "settings.quota.title": "Abo-Kontingent anzeigen",
-  "settings.quota.description": "Zeigt die 5-Stunden-, Wochen- und 30-Tage-Nutzung des gewählten OpenCode-Go-Tarifs links neben tok/s; gelb über 75 %, rot wenn aufgebraucht",
+  "settings.quota.description": "Verbrauch von ChatGPT, Claude Agent oder OpenCode Go anzeigen, sofern verfügbar. Gelb über 75 %, rot bei ausgeschöpftem Kontingent.",
   "settings.interval.title": "Diagrammintervall",
   "settings.interval.description": "Dauer jedes Balkens, jeder Kerze oder jedes Punkts: das Diagramm zeigt die letzten 48 Intervalle",
   "quota.short": "{{percent}}% 5h",

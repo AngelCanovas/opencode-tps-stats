@@ -101,7 +101,7 @@
   "panel.hideDetails": "Details van {{name}} verbergen",
   "pill.quota": "Abonnementsquotum",
   "settings.quota.title": "Abonnementsquotum tonen",
-  "settings.quota.description": "Toont het 5-uurs-, week- en 30-dagengebruik van het gekozen OpenCode Go-plan links van tok/s; geel boven 75%, rood als het op is",
+  "settings.quota.description": "Toon het verbruik van ChatGPT, Claude Agent of OpenCode Go indien beschikbaar. Geel boven 75%, rood als het quotum is bereikt.",
   "settings.interval.title": "Grafiekinterval",
   "settings.interval.description": "Duur van elke balk, kaars of punt: de grafiek toont de laatste 48 intervallen",
   "quota.short": "{{percent}}% 5h",

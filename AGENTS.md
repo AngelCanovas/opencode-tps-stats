@@ -4,9 +4,9 @@ Guidance for AI coding agents and contributors working on **TPS Stats**, an Open
 
 ## Project at a glance
 
-- Single window-half GUI plugin for OpenCode Desktop (native Rune app, GUI contract `1.22`, target OpenCode `2.7.0+`).
+- Window-half GUI and passive server plugin for OpenCode Desktop (native Rune app, GUI contract `1.22`, target OpenCode `2.7.0+`).
 - Default: prompt speed shows a live estimate with a tilde, then a stable session average. The in-chat live line, fixed pills and quota display are toggles; there is no Minimal view setting.
-- No server part, TUI part, build step, runtime dependencies or privileged capabilities; the only external request is the OpenCode Go usage fallback.
+- No TUI part, build step, runtime dependencies, privileged GUI capabilities or direct provider requests.
 
 ## Commands
 
@@ -15,11 +15,11 @@ npm test                                  # Node 22+; runs the full mocked-host 
 node --test test/plugin.test.js           # same suite directly
 
 # loading smoke test in the real desktop host (if installed on the machine)
-opencode-dev --plugin-index
+opencode-dev --plugin-index --scene streaming --size 1440x900 --at 1.4 --tree /tmp/tps-stats-tree.json
 opencode-dev --scene streaming --at 1.4 --snap /tmp/tps-history.png
 ```
 
-When a real `opencode-desktop` is available, a local plugin can be tried with:
+Load the checkout root through `plugins` for both components. For a GUI-only smoke test:
 
 ```sh
 opencode-desktop --plugin-dir "$PWD/gui"
@@ -30,6 +30,7 @@ opencode-desktop --plugin-dir "$PWD/gui"
 
 ```text
 gui/plugin.toml        # manifest: id tps-history, contract 1.22, global stores samples/settings/averages/compactions
+server/index.mjs       # response and WebSocket quota hooks, event schema
 gui/init.js            # the whole window half: events, store, slot, pills, panel, command, settings page
 gui/locales/*.json     # flat catalogs: en, es, fr, de, it, nl, ja, zh, zht
 test/plugin.test.js    # Node test suite with a mocked @opencode/plugin + @opencode/ui host
@@ -60,7 +61,7 @@ assets/                # screenshots and GIFs embedded in README.md
 - **Pill capsule and popovers**: the main speed/quota capsule renders in a `composer.before` slot (the host composer pill label is single-color) wrapped in a zero-height `tps-pill-slot`; the `tps-pill-row` holds the speed capsule and, when active, the custom subagent capsule, pinned out of flow (`pin: { left: 0, bottom: 2 }`) so showing/hiding live speed never resizes the composer dock or scrolls the timeline. Keep the zero-height slot present whenever `settings.pill` is on, and use `surface-1`, `border-weak`, 16 pt radius and 32 pt height. Speed comes first, then quota separated by a 10 pt gap (no leading `·`); quota uses `quotaNodes` with `text-weaker` normal parts, `status-warning`/`status-danger` escalation and faint ` · ` separators, so percentages stay attached to `%`. Clicking toggles `pill-details` or `subagent-details` `AddPopover`s anchored to `tps-pill-capsule` / `tps-subagent-capsule`; cards use `surface-1`, radius 10 and `floating` shadow. The host subagent pill (fixed speed pill off) keeps `fixedRate` with its calibrated padding; keep `fixedRate` for that path.
 - **Pill detail cards**: use wrapped `ui.col` blocks in `pillMenu` / `subagentPillMenu` instead of `rows`, because native composer-pill rows truncate `detail` at `max_w 120`. The main popover shows quota with ` · ` separators, full model name and last-hour average without ellipsis. Each active subagent row in `subagentPillMenu` adds a 14 pt context `progressCircle` and compact `used/limit` text (e.g. `723k/1M`) from `contextUsage(s.sessionID, s.serverKey)`, hidden when usage or limit is missing.
 - **Inline chat line**: with `settings.inline` enabled, render live tok/s (and quota when available) as the classic line below the active message and return `null` from the prompt toolbar; the default `inline: false` keeps the prompt live/average toolbar. No Minimal view pin.
-- **Quota**: render 5h/weekly/monthly parts with attached `%` (`68% 5h · 82% 7d · 50% 30d`) after tok/s in the prompt toolbar and pill capsule, and before tok/s in the inline chat line. The prompt toolbar puts tok/s in a fixed-width `tps-toolbar-speed` row (76 pt) so value changes do not move quota, and renders quota in a tight `tps-toolbar-quota` row (`gap: 3`, no spaces around `·`). The subagent composer pill is gated only by `settings.subagents`, not by `settings.pill`. Prefer the host `/api/experimental/usage/limits` Go meters; when that is signed out/empty on an `opencode-go` provider, read the provider API key from `/api/provider/opencode-go` in memory only and fetch `https://opencode.ai/zen/go/v1/usage` through `Http.FetchAsync` (10s timeout, never persist/log the key or response). Each part is `status-warning` above 75% used and `status-danger` when `limited` or 100%, with a short opacity pulse on escalation; `settings.quota: false` hides it everywhere. Keep quota out of persistent stores.
+- **Quota**: render 5h/weekly/monthly parts with attached `%` (`68% 5h · 82% 7d · 50% 30d`) after tok/s in the prompt toolbar and pill capsule, and before tok/s in the inline chat line. The prompt toolbar puts tok/s in a fixed-width `tps-toolbar-speed` row (76 pt) so value changes do not move quota, and renders quota in a tight `tps-toolbar-quota` row (`gap: 3`, no spaces around `·`). The subagent composer pill is gated only by `settings.subagents`, not by `settings.pill`. Prefer the host `/api/experimental/usage/limits` for Go only. Use `rpc.tps-stats.quota` events for ChatGPT and `session.step.ended` native `claude-agent` rate-limit metadata for Claude. Scope both by server, session and provider. Display only reported windows with a future reset; discard snapshots on credential changes. Each part is `status-warning` above 75% used and `status-danger` when `limited` or 100%, with a short opacity pulse on escalation; `settings.quota: false` hides it everywhere. Keep quota out of persistent stores.
 - **Compactions**: listen to `session.compaction.ended`; persist only metadata (time, reason, input+output+reasoning tokens, cost, sanitized model) in the bounded `compactions` store with 15s rolling duplicate suppression; never store compaction text or raw session ids. Show count in Recorded history with expandable details; Clear history resets it.
 - **Header context usage**: read `Sessions.Get(sid, server).usage` (last step input+cacheRead+cacheWrite) and `Models.Get(provider, model).contextLimit`; show progress circle, rounded percent and compact `used / limit` at the right of the panel header, with exact values in help. Hide when usage or limit is missing; include session stamp in the panel memo version.
 - **Expandable rows**: models show concrete model name only with no leading icon; provider (with `providers` icon) and interval (clock icon) details expand below with an L-shaped `ui.canvas` branch, the same pattern in the By model, Average by interval and interval dialog lists. Keep `expandedRows` transient and invalidate the panel on `detailsChanged`; header toggles use hover highlight and no leading chevron icons.
@@ -86,7 +87,7 @@ assets/                # screenshots and GIFs embedded in README.md
 
 ## Security and privacy
 
-- No network access except the in-memory OpenCode Go usage fallback when host usage lacks Go meters; no telemetry, no other credentials handling, no privileged capabilities.
+- No direct provider requests, response body reads, credentials, telemetry, privileged GUI capabilities or changes to model traffic. Server hooks may read only allowlisted quota headers and Codex limit events.
 - Treat every event payload and every stored sample as untrusted input: validate types, bounds and ordering; reconstruct records instead of passing raw objects through; strip control and bidirectional formatting characters from model strings (`cleanText`).
 - Persisted IDs must not contain raw server URLs or userinfo; use `serverScope`.
 - Report vulnerabilities privately as described in `SECURITY.md`; do not open public issues for security defects.

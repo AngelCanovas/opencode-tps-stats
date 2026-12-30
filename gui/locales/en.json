@@ -101,7 +101,7 @@
   "panel.hideDetails": "Hide details for {{name}}",
   "pill.quota": "Subscription quota",
   "settings.quota.title": "Show subscription quota",
-  "settings.quota.description": "Show the selected OpenCode Go plan 5h, weekly and 30-day usage left of tok/s; yellow above 75%, red when exhausted",
+  "settings.quota.description": "Show reported ChatGPT, Claude Agent or OpenCode Go usage. Yellow above 75%, red when exhausted.",
   "settings.interval.title": "Chart interval",
   "settings.interval.description": "Time size of each bar, candle or point: the chart shows the latest 48 intervals",
   "quota.short": "{{percent}}% 5h",
