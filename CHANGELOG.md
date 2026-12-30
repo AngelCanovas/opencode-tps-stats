@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.4.0] — 2026-12-30
+
+### Added
+
+- **Live tok/s below chat message:** the `Live tok/s in chat` option now moves live tok/s (and quota, when available) under the active response and clears the prompt speed; the default remains prompt-only.
+- **Quota control and warning state:** a separate **Show subscription quota** toggle controls the OpenCode Go 5h/weekly indicator on the left of tok/s everywhere (prompt, inline line, fixed pill and pill menu). Above 75% used it turns yellow, exhausted/limited turns red, and crossing into warning triggers a soft pulse.
+- **Chart intervals:** six selectable bucket sizes — 1min, 5min, 30min, 1h, 5h and 24h — in the top control strip above the chart and again in the bottom Panel settings (plus Settings → TPS History), with the latest 48 buckets, date-aware labels and date-time interval buckets.
+- **Expandable detail rows:** By model shows only the concrete model name; clicking a row expands its provider line attached to the row above by an L-shaped list connector. Average by interval rows use the same connector for first/last, low/high and measured-time details; the interval dialog follows the same model/provider pattern.
+- **Descriptive setting names** across all nine locales, covering live chat display, fixed pills, subagents, quota, chart style, interval, smoothing window and history clearing.
+
+### Changed
+
+- **Removed Minimal view:** the pinned Thinking-line selector is gone; the default prompt-only behaviour stays, and enabling live chat shows the traditional line below the message.
+- **Fixed pill width:** the optional fixed-width pill includes quota on the left while keeping a subpixel width across quota percentages, speeds and locales.
+- **Docs, captures and test suite:** README, AGENTS, CONTRIBUTING, SECURITY, assets notes, nine locales and screenshots/GIFs updated; tests expanded to 48.
+
 ## [1.3.0] — 2026-12-30
 
 ### Added

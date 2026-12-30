@@ -21,7 +21,7 @@ Do not open a public issue for security problems. You can expect an acknowledgem
 This plugin runs inside OpenCode Desktop:
 
 - no direct provider requests, telemetry, credentials or external dependencies;
-- when Go is selected, the host reads `/api/experimental/usage/limits` from the connected OpenCode server for the current directory. The plugin displays only valid, unexpired percentages and does not persist them;
+- when Go is selected, the host reads `/api/experimental/usage/limits` from the connected OpenCode server for the current directory. The plugin displays only valid, unexpired percentages, derives warning colors/pulse in memory and persists neither the response nor the state;
 - no privileged capabilities declared in `gui/plugin.toml`;
 - no dynamic code evaluation, HTML injection or custom CSS;
 - all event payloads and persisted samples are validated, reconstructed from expected fields and bounded before use;

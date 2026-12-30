@@ -50,6 +50,7 @@ function makeUi() {
     segmented: (props) => node("segmented", props, []),
     collapsible: (props, children) => node("collapsible", props, [props.title, props.badge, ...children]),
     canvas: (props) => node("canvas", props, []),
+    icon: (name, props) => node("icon", { name, ...(props || {}) }, []),
     dialogHeader: (props) => node("dialogHeader", props, [props.title, props.description]),
     settingsRow: (props, control) => node("settingsRow", props, [control].filter(Boolean)),
     settingsList: (props, rows) => node("settingsList", props, rows || []),
@@ -325,13 +326,13 @@ function createHarness(shared = {}) {
 
 function withInline(h) {
   const settings = h.stores.get("settings");
-  settings.Set({ ...settings.Get(), inline: true });
+  settings.Set({ ...settings.Get(), inline: true, pill: false });
   return h;
 }
 
 function classic(h) {
   const settings = h.stores.get("settings");
-  settings.Set({ ...settings.Get(), inline: true, pill: true, minimal: false });
+  settings.Set({ ...settings.Get(), inline: true, pill: true });
   return h;
 }
 
@@ -692,8 +693,9 @@ test("records exact weighted samples and uses hidden-reasoning / burst rules", (
   assert.match(text, /2 steps · 3,040 tok/);
   assert.match(text, /1 step · 100 tok/);
   assert.match(text, /By model/);
-  assert.match(text, /opencode-go\/deepseek/);
-  assert.match(text, /Hourly average/);
+  assert.match(text, /deepseek/);
+  assert.doesNotMatch(text, /opencode-go\/deepseek/);
+  assert.match(text, /Average by interval/);
   assert.match(text, new RegExp(hourLabel(now - 30 * 60000).replace(":", "\\:")));
   assert.doesNotMatch(text, /1025/);
   assert.ok(text.includes("≥ 250 ms"));
@@ -832,7 +834,7 @@ test("caps history at 2,000 entries, trimming the oldest", (t) => {
   h.dispose();
 });
 
-test("settings page updates inline, pill and window options", (t) => {
+test("settings page updates display, quota, interval and chart options", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
   const h = createHarness();
@@ -844,27 +846,36 @@ test("settings page updates inline, pill and window options", (t) => {
   const rowIds = findNodes(tree, (node) => node.type === "settingsRow").map((node) => node.props.id);
   assert.deepEqual(rowIds, entries);
 
+  assert.ok(entries.includes("tps-history-interval"));
+  assert.ok(entries.includes("tps-history-quota"));
+  assert.ok(!entries.includes("tps-history-minimal"));
   const switches = findNodes(tree, (node) => node.type === "switch");
   assert.equal(switches.length, 4);
+  assert.deepEqual(switches.map((n) => n.props.checked), [false, false, true, true]);
+  switches[0].props.onChange({ checked: true });
+  assert.equal(settings.Get().inline, true);
   switches[0].props.onChange({ checked: false });
   assert.equal(settings.Get().inline, false);
+  switches[1].props.onChange({ checked: true });
+  assert.equal(settings.Get().pill, true);
   switches[1].props.onChange({ checked: false });
   assert.equal(settings.Get().pill, false);
   switches[2].props.onChange({ checked: false });
   assert.equal(settings.Get().subagents, false);
   switches[2].props.onChange({ checked: true });
   assert.equal(settings.Get().subagents, true);
-  switches[3].props.onChange({ checked: true });
-  assert.equal(settings.Get().minimal, true);
   switches[3].props.onChange({ checked: false });
-  assert.equal(settings.Get().minimal, false);
+  assert.equal(settings.Get().quota, false);
+  switches[3].props.onChange({ checked: true });
+  assert.equal(settings.Get().quota, true);
 
-  const segmented = findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-window-segmented")[0];
-  assert.equal(segmented.props.value, "12");
-  segmented.props.onChange({ value: "24" });
-  assert.equal(settings.Get().windowHours, 24);
+  const segmented = findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-interval-segmented")[0];
+  assert.equal(segmented.props.value, "3600");
+  segmented.props.onChange({ value: "60" });
+  assert.equal(settings.Get().interval, 60);
   segmented.props.onChange({ value: "999" });
-  assert.equal(settings.Get().windowHours, 24);
+  assert.equal(settings.Get().interval, 60);
+  assert.equal(settings.Get().minimal, undefined);
   const liveSegmented = findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-live-segmented")[0];
   assert.equal(liveSegmented.props.value, "2");
   liveSegmented.props.onChange({ value: "1" });
@@ -897,7 +908,7 @@ test("settings page updates inline, pill and window options", (t) => {
   h.dispose();
 });
 
-test("configures inline, pills, subagents and windows directly from the Speed panel", (t) => {
+test("configures display, quota, interval and windows directly from the Speed panel", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
   const h = createHarness();
@@ -907,31 +918,45 @@ test("configures inline, pills, subagents and windows directly from the Speed pa
   let tree = panel();
   const switches = findNodes(tree, (node) => node.type === "switch");
   assert.equal(switches.length, 4);
+  assert.deepEqual(switches.map((n) => n.props.checked), [false, false, true, true]);
+  switches[0].props.onChange({ checked: true });
+  assert.equal(settings.Get().inline, true);
   switches[0].props.onChange({ checked: false });
   assert.equal(settings.Get().inline, false);
+  switches[1].props.onChange({ checked: true });
+  assert.equal(settings.Get().pill, true);
   switches[1].props.onChange({ checked: false });
   assert.equal(settings.Get().pill, false);
   switches[2].props.onChange({ checked: false });
   assert.equal(settings.Get().subagents, false);
-  switches[3].props.onChange({ checked: true });
-  assert.equal(settings.Get().minimal, true);
+  switches[2].props.onChange({ checked: true });
+  assert.equal(settings.Get().subagents, true);
   switches[3].props.onChange({ checked: false });
-  assert.equal(settings.Get().minimal, false);
+  assert.equal(settings.Get().quota, false);
+  switches[3].props.onChange({ checked: true });
+  assert.equal(settings.Get().quota, true);
   const live = findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-live")[0];
   live.props.onChange({ value: "3" });
   assert.equal(settings.Get().liveSeconds, 3);
   assert.equal(findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-chart").length, 0);
-  const history = findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-window")[0];
-  history.props.onChange({ value: "48" });
-  assert.equal(settings.Get().windowHours, 48);
-  history.props.onChange({ value: "99" });
-  assert.equal(settings.Get().windowHours, 48);
+  const topInterval = findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-interval")[0];
+  const bottomInterval = findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-interval-bottom")[0];
+  assert.equal(topInterval.props.value, "3600");
+  assert.equal(bottomInterval.props.value, "3600");
+  topInterval.props.onChange({ value: "60" });
+  assert.equal(settings.Get().interval, 60);
+  tree = panel();
+  assert.equal(findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-interval-bottom")[0].props.value, "60");
+  findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-interval-bottom")[0].props.onChange({ value: "86400" });
+  assert.equal(settings.Get().interval, 86400);
+  findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-interval-bottom")[0].props.onChange({ value: "99" });
+  assert.equal(settings.Get().interval, 86400);
 
   tree = panel();
   const again = findNodes(tree, (node) => node.type === "switch");
-  assert.deepEqual(again.map((node) => node.props.checked), [false, false, false, false]);
+  assert.deepEqual(again.map((node) => node.props.checked), [false, false, true, true]);
   assert.equal(findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-live")[0].props.value, "3");
-  assert.equal(findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-window")[0].props.value, "48");
+  assert.equal(findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-interval")[0].props.value, "86400");
   assert.match(collectText(tree).join("\n"), /Panel settings/);
 
   // Toggling inline back on from the panel restores the chat line and keeps it reactive.
@@ -1055,12 +1080,10 @@ test("disambiguates repeated local hours across DST fall-back", (t) => {
     samples.Set(seeded);
     const tree = h.panels[0].render(h.view, { sessionId: "ses_1", width: 440, placement: "side", height: 600 });
     const hourly = findNodes(tree, (n) => n.props?.key === "tps-section-hourly")[0];
-      const labels = findNodes(hourly, (node) =>
-      node.type === "row" &&
-      node.children.length === 3 &&
-      node.children[0].type === "text" &&
-      /^\d{2}:00( UTC[+-]\d{2}:\d{2})?$/.test(String(node.children[0].children[0])))
-      .map((node) => String(node.children[0].children[0]));
+    const labels = findNodes(hourly, (node) =>
+      node.type === "text" && node.props.noWrap !== true &&
+      /^(?:\S+ \d{1,2} )?\d{2}:00( UTC[+-]\d{2}:\d{2})?$/.test(String(node.children[0])))
+      .map((node) => String(node.children[0]));
     assert.equal(labels.length, 12);
     assert.equal(new Set(labels).size, 12, `duplicate hour labels: ${labels.join(", ")}`);
     assert.ok(labels.some((label) => label.includes("UTC+")), `expected disambiguated labels, got ${labels.join(", ")}`);
@@ -1269,13 +1292,13 @@ test("sums multipart reasoning by ordinal when choosing the timing window", (t) 
   h.dispose();
 });
 
-test("labels 48-hour windows with the date and keeps all 48 buckets distinct", (t) => {
+test("labels 48 hourly buckets with the date and keeps all 48 buckets distinct", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
   const h = createHarness();
   const tree = h.settingsPages[0].render(h.view, {});
-  findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-window-segmented")[0].props.onChange({ value: "48" });
-  assert.equal(h.stores.get("settings").Get().windowHours, 48);
+  findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-interval-segmented")[0].props.onChange({ value: "3600" });
+  assert.equal(h.stores.get("settings").Get().interval, 3600);
   const offset = new Date(T0).getTimezoneOffset() * 60000;
   const local = T0 - offset;
   const hourStart = local - (((local % HOUR) + HOUR) % HOUR) + offset;
@@ -1286,12 +1309,10 @@ test("labels 48-hour windows with the date and keeps all 48 buckets distinct", (
   h.stores.get("samples").Set(seeded);
   const panel = h.panels[0].render(h.view, { sessionId: "ses_1", width: 440, placement: "side", height: 600 });
   const hourly = findNodes(panel, (n) => n.props?.key === "tps-section-hourly")[0];
-    const labels = findNodes(hourly, (node) =>
-    node.type === "row" &&
-    node.children.length === 3 &&
-    node.children[0].type === "text" &&
-    /^(?:\S+ \d{1,2} )?\d{2}:00( UTC[+-]\d{2}:\d{2})?$/.test(String(node.children[0].children[0])))
-    .map((node) => String(node.children[0].children[0]));
+  const labels = findNodes(hourly, (node) =>
+    node.type === "text" && node.props.noWrap !== true &&
+    /^(?:\S+ \d{1,2} )?\d{2}:00( UTC[+-]\d{2}:\d{2})?$/.test(String(node.children[0])))
+    .map((node) => String(node.children[0]));
   assert.equal(labels.length, 48);
   assert.equal(new Set(labels).size, 48, `duplicate hour labels: ${labels.slice(0, 8).join(", ")}`);
   h.dispose();
@@ -1307,17 +1328,16 @@ test("aligns hourly buckets to fractional-offset local time zones", async (t) =>
         const T0 = new Date(2026, 11, 30, 10, 15, 0).getTime();
         st.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
         const h = createHarness();
+        h.stores.get("settings").Set({ ...h.stores.get("settings").Get(), interval: 1800 });
         h.stores.get("samples").Set([
           { t: T0, tokens: 100, ms: 1000, model: "openai/gpt-6.3-astra", id: "tz1" },
         ]);
         const tree = h.panels[0].render(h.view, { sessionId: "ses_1", width: 440, placement: "side", height: 600 });
         const hourly = findNodes(tree, (n) => n.props?.key === "tps-section-hourly")[0];
-          const labels = findNodes(hourly, (node) =>
-          node.type === "row" &&
-          node.children.length === 3 &&
-          node.children[0].type === "text" &&
-          /^\d{2}:00( UTC[+-]\d{2}:\d{2})?$/.test(String(node.children[0].children[0])))
-          .map((node) => String(node.children[0].children[0]));
+        const labels = findNodes(hourly, (node) =>
+          node.type === "text" && node.props.noWrap !== true &&
+          /^\d{2}:00( UTC[+-]\d{2}:\d{2})?$/.test(String(node.children[0])))
+          .map((node) => String(node.children[0]));
         assert.deepEqual(labels, ["10:00"]);
         h.dispose();
       } finally {
@@ -1527,13 +1547,14 @@ test("pill menu shows the full model and last-hour average on wrapped lines", (t
   h.dispose();
 });
 
-test("minimal view pins a clickable tok/s on the Working line and hides pills", (t) => {
+test("inline tok/s shows below the message and clears the prompt speed", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
   const h = withInline(createHarness());
   const settings = h.stores.get("settings");
-  assert.equal(settings.Get().minimal, true);
+  assert.equal(settings.Get().minimal, undefined);
   assert.equal(settings.Get().pill, false);
+  assert.equal(settings.Get().inline, true);
   const subModel = { providerID: "opencode-go", id: "deepseek-v4.1-flash" };
   h.emit("session.created", { sessionID: "sub_m", parentID: "ses_1" });
 
@@ -1545,22 +1566,16 @@ test("minimal view pins a clickable tok/s on the Working line and hides pills", 
 
   assert.equal(h.pills[0].show({ sessionId: "ses_1" }), null);
   assert.equal(h.pills[1].show({ sessionId: "ses_1" }), null);
+  assert.equal(h.slots[1].render(h.view, { sessionId: "ses_1", server: "local" }), null);
   const node = h.slots[0].render(h.view, { sessionId: "ses_1", messageId: "root_msg", completed: false });
-  assert.equal(node.type, "row");
-  assert.deepEqual(node.props.pin, { top: -29, left: 68 });
-  assert.equal(node.children[0].props.lineHeight, 16);
-  assert.equal(node.children[0].props.size, 13);
-  assert.equal(node.props.role, "button");
-  assert.equal(node.props.cursor, "pointer");
-  assert.deepEqual(collectText(node), ["~4 tok/s"]);
-  node.props.onPress();
-  assert.deepEqual(h.opened, ["main"]);
+  assert.equal(node.type, "text");
+  assert.equal(node.props.pin, undefined);
+  assert.equal(node.props.mono, true);
+  assert.deepEqual(collectText(node), ["~4 tok/s · 1 subagent"]);
 
-  // Outside minimal mode the regular inline line returns.
-  settings.Set({ ...settings.Get(), minimal: false });
-  const normal = h.slots[0].render(h.view, { sessionId: "ses_1", messageId: "root_msg", completed: false });
-  assert.equal(normal.type, "text");
-  assert.deepEqual(collectText(normal), ["~4 tok/s · 1 subagent"]);
+  settings.Set({ ...settings.Get(), inline: false });
+  assert.equal(h.slots[0].render(h.view, { sessionId: "ses_1", messageId: "root_msg", completed: false }), null);
+  assert.ok(h.slots[1].render(h.view, { sessionId: "ses_1", server: "local" }));
   h.dispose();
 });
 
@@ -1699,8 +1714,9 @@ test("old defaults migrate and the panel can swap the toolbar for pills independ
   toggle.props.onChange({ checked: true });
   assert.equal(show(), null);
   assert.ok(h.pills[0].show(props));
-  assert.equal(h.stores.get("settings").Get().minimal, true);
-  assert.equal(h.stores.get("settings").Get().windowHours, 24);
+  assert.equal(h.stores.get("settings").Get().minimal, undefined);
+  assert.equal(h.stores.get("settings").Get().interval, 3600);
+  assert.equal(h.stores.get("settings").Get().quota, true);
   toggle.props.onChange({ checked: false });
   assert.deepEqual(collectText(show()), ["50 tok/s"]);
   h.setDialogAnswer(true);
@@ -1709,18 +1725,18 @@ test("old defaults migrate and the panel can swap the toolbar for pills independ
   h.dispose();
 });
 
-test("chart range, weighted summary, hover and volume use the selected buckets", (t) => {
+test("chart interval, weighted summary, hover and volume use the selected buckets", (t) => {
   const now = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now });
   const h = createHarness();
   h.stores.get("samples").Set([
-    { t: now - 4 * 3600000, tokens: 900, ms: 1000, model: "excluded" },
-    { t: now - 2 * 3600000, tokens: 20, ms: 1000, model: "one" },
+    { t: now - 25 * 3600000, tokens: 900, ms: 1000, model: "excluded" },
+    { t: now - 10 * 60000, tokens: 20, ms: 1000, model: "one" },
     { t: now, tokens: 120, ms: 3000, model: "two" },
   ]);
   const render = () => h.panels[0].render(h.view, { width: 340 });
-  const get = (key) => findNodes(render(), (n) => n.props?.key === key)[0].props;
-  get("tps-history-panel-window").onChange({ value: "3" });
+  const get = (key) => findNodes(render(), (n) => n.props?.key === key)[0]?.props;
+  get("tps-history-panel-interval").onChange({ value: "1800" });
   const chart = () => get("tps-history-chart");
   assert.equal(chart().shapes.filter((s) => s.kind === "rect").length, 2);
   const text = () => collectText(render());
@@ -1729,8 +1745,8 @@ test("chart range, weighted summary, hover and volume use the selected buckets",
   assert.ok(!text().includes("excluded"));
   chart().onPointerMove({ nx: 0.5 });
   assert.ok(!text().includes("+100%"));
-  chart().onPointerMove({ nx: 0 });
-  assert.ok(text().includes("1 step"));
+  chart().onPointerMove({ nx: 0.96875 });
+  assert.ok(text().includes("20 tok/s"));
   chart().onHover({ entered: false });
   assert.ok(text().includes("+100%"));
   get("tps-chart-volume").onPress();
@@ -1780,6 +1796,7 @@ test("prompt switches between live and measured speeds, including tool pauses an
   assert.equal(toggle.props.checked, false);
   toggle.props.onChange({ checked: true });
   assert.deepEqual(collectText(inline()), ["~4 tok/s"]);
+  assert.equal(h.slots[1].render(h.view, { sessionId: "ses_1", server: "sidecar" }), null);
   toggle.props.onChange({ checked: false });
   assert.equal(inline(), null);
   assert.deepEqual(show(), ["~4 tok/s"]);
@@ -1800,10 +1817,13 @@ test("prompt switches between live and measured speeds, including tool pauses an
   h.dispose();
 });
 
-test("only the selected Go subscription shows verified unexpired usage before speed", (t) => {
+test("Go quota sits left of speed with warning/danger colors, pulse and opt-out", (t) => {
   const now = makeT0();
-  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now });
-  const go = { rolling: { percent: 0, resetsAt: now + 60000 }, weekly: { percent: 81, resetsAt: now + 86400000 } };
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now });
+  const go = {
+    rolling: { percent: 40, limited: false, resetsAt: now + 60000 },
+    weekly: { percent: 60, limited: false, resetsAt: now + 86400000 },
+  };
   let reads = 0;
   const shared = {
     model: { providerId: "openai" },
@@ -1815,16 +1835,40 @@ test("only the selected Go subscription shows verified unexpired usage before sp
     },
   };
   const h = createHarness(shared);
-  const show = () => collectText(h.slots[1].render(h.view, { sessionId: "ses_1" }));
+  const tree = () => h.slots[1].render(h.view, { sessionId: "ses_1" });
+  const show = () => collectText(tree());
+  const nodes = () => findNodes(tree(), (n) => n.type === "text");
   finishStep(h, t, {}, 20, 1000);
   assert.deepEqual(show(), ["20 tok/s"]);
   assert.equal(reads, 0);
   shared.model.providerId = "opencode-go";
-  assert.deepEqual(show(), ["5h 0% · 7d 81%", "20 tok/s"]);
-  go.weekly.percent = 101;
-  assert.deepEqual(show(), ["20 tok/s"]);
+  assert.deepEqual(show(), ["40% 5h", " · ", "60% 7d", "20 tok/s"]);
+  assert.equal(nodes().find((n) => n.children[0] === "40% 5h").props.color, "text-faint");
+  go.weekly.percent = 81;
+  tree();
+  assert.equal(nodes().find((n) => n.children[0] === "81% 7d").props.color, "status-warning");
+  t.mock.timers.tick(170);
+  assert.ok(nodes().find((n) => n.children[0] === "81% 7d").props.opacity < 1);
+  t.mock.timers.tick(6 * 170);
+  assert.equal(nodes().find((n) => n.children[0] === "81% 7d").props.opacity, 1);
+  go.weekly.percent = 100;
+  tree();
+  assert.equal(nodes().find((n) => n.children[0] === "100% 7d").props.color, "status-danger");
+  t.mock.timers.tick(7 * 170);
+  go.weekly.percent = 80;
+  go.weekly.limited = true;
+  assert.deepEqual(show(), ["40% 5h", " · ", "80% 7d", "20 tok/s"]);
+  assert.equal(nodes().find((n) => n.children[0] === "80% 7d").props.color, "status-danger");
+  t.mock.timers.tick(7 * 170);
   go.weekly.percent = 10;
+  go.weekly.limited = false;
+  go.rolling.resetsAt = Date.now() + 600000;
+  go.weekly.resetsAt = Date.now() + 86400000;
   t.mock.timers.tick(60001);
+  assert.deepEqual(show(), ["40% 5h", " · ", "10% 7d", "20 tok/s"]);
+  // Quota can be switched off from settings.
+  assert.deepEqual(show(), ["40% 5h", " · ", "10% 7d", "20 tok/s"]);
+  h.stores.get("settings").Set({ ...h.stores.get("settings").Get(), quota: false });
   assert.deepEqual(show(), ["20 tok/s"]);
   shared.model.providerId = "anthropic";
   assert.deepEqual(show(), ["20 tok/s"]);
@@ -1853,8 +1897,154 @@ test("chart clicks select hourly intervals and show chronological step statistic
   assert.ok(details.includes("40 tok/s"));
   assert.ok(details.includes("test-model"));
   chart.onPointerDown({ nx: 0 });
-  assert.ok(collectText(h.dialogs[0].render(h.view, h.dialogCalls[1])).includes("No samples in this window."));
+  assert.ok(collectText(h.dialogs[0].render(h.view, h.dialogCalls[1])).includes("No samples in this chart range."));
   findNodes(panel, (n) => n.props?.key === "tps-interval-details")[0].props.onPress();
-  assert.equal(h.dialogCalls[2].data.end - h.dialogCalls[2].data.start, 12 * 3600000);
+  assert.equal(h.dialogCalls[2].data.end - h.dialogCalls[2].data.start, 48 * 3600000);
+  h.dispose();
+});
+
+test("inline mode moves quota beside live tok/s and clears the prompt", (t) => {
+  const T0 = makeT0();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
+  const go = {
+    rolling: { percent: 40, limited: false, resetsAt: T0 + 60000 },
+    weekly: { percent: 82, limited: false, resetsAt: T0 + 86400000 },
+  };
+  let reads = 0;
+  const shared = {
+    model: { providerId: "opencode-go" },
+    resource() { reads++; return { status: "ready", json: { data: { go } } }; },
+  };
+  const h = withInline(createHarness(shared));
+  startStep(h, { started: T0 });
+  t.mock.timers.tick(1000);
+  firstToken(h, { ts: T0 + 1000 });
+  t.mock.timers.tick(500);
+  h.emit("session.text.delta", { sessionID: "ses_1", assistantMessageID: "msg_1", delta: "12345678" });
+  assert.equal(h.slots[1].render(h.view, { sessionId: "ses_1", server: "local" }), null);
+  const node = h.slots[0].render(h.view, { sessionId: "ses_1", messageId: "msg_1", completed: false });
+  assert.ok(reads > 0);
+  assert.equal(node.type, "row");
+  assert.deepEqual(collectText(node), ["40% 5h", " · ", "82% 7d", " · ", "~4 tok/s"]);
+  const weekly = findNodes(node, (n) => n.type === "text" && n.children[0] === "82% 7d")[0];
+  assert.equal(weekly.props.color, "status-warning");
+  // Inline line clicks no longer pin; disabling quota leaves just the live line.
+  h.stores.get("settings").Set({ ...h.stores.get("settings").Get(), quota: false });
+  const plain = h.slots[0].render(h.view, { sessionId: "ses_1", messageId: "msg_1", completed: false });
+  assert.equal(plain.type, "text");
+  assert.deepEqual(collectText(plain), ["~4 tok/s"]);
+  h.dispose();
+});
+
+test("pill style carries quota on the left with warning tone and menu details", (t) => {
+  const T0 = makeT0();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
+  const go = {
+    rolling: { percent: 40, limited: false, resetsAt: T0 + 60000 },
+    weekly: { percent: 82, limited: false, resetsAt: T0 + 86400000 },
+  };
+  const shared = {
+    model: { providerId: "opencode-go" },
+    resource() { return { status: "ready", json: { data: { go } } }; },
+  };
+  const h = createHarness(shared);
+  const settings = h.stores.get("settings");
+  settings.Set({ ...settings.Get(), inline: false, pill: true });
+  finishStep(h, t, {}, 50, 1000);
+  const pill = h.pills[0].show({ sessionId: "ses_1" });
+  assert.match(norm(pill.label), /^40 ?% 5h · 82 ?% 7d · ~ 50\.0 tok\/s$/);
+  assert.equal(pill.tone, "warning");
+  const menu = menuTree(h, 0, "ses_1");
+  const menuTextValue = collectText(menu).join("\n");
+  assert.match(menuTextValue, /Subscription quota/);
+  assert.match(menuTextValue, /40% 5h/);
+  assert.match(menuTextValue, /82% 7d/);
+  assert.ok(findNodes(menu, (n) => n.type === "text" && n.children[0] === "82% 7d" && n.props.color === "status-warning").length);
+  // Exhausted turns red; the toggle removes quota from pill and menu.
+  go.weekly.percent = 100;
+  assert.equal(h.pills[0].show({ sessionId: "ses_1" }).tone, "danger");
+  settings.Set({ ...settings.Get(), quota: false });
+  const off = h.pills[0].show({ sessionId: "ses_1" });
+  assert.equal(norm(off.label), "~ 50.0 tok/s");
+  assert.equal(off.tone, undefined);
+  assert.doesNotMatch(menuText(h, 0, "ses_1"), /Subscription quota/);
+  h.dispose();
+});
+
+test("model and interval rows expand provider and range details with an L connector", (t) => {
+  const T0 = makeT0();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: T0 });
+  const h = createHarness();
+  h.stores.get("samples").Set([
+    { t: T0 - 1000, tokens: 20, ms: 1000, model: "anthropic/claude-opus-5.5", id: "a" },
+    { t: T0 - 2000, tokens: 40, ms: 1000, model: "openai/gpt-5", id: "b" },
+  ]);
+  const render = () => h.panels[0].render(h.view, { sessionId: "ses_1", width: 440, placement: "side" });
+  let tree = render();
+  let text = collectText(tree);
+  assert.ok(text.includes("claude-opus-5.5"));
+  assert.ok(text.includes("gpt-5"));
+  assert.ok(!text.includes("anthropic/claude-opus-5.5"));
+  assert.ok(!text.includes("openai/gpt-5"));
+  const modelRow = findNodes(tree, (n) => n.type === "row" && n.props.role === "button" && /claude-opus-5\.5/.test(n.props.label || ""))[0];
+  assert.ok(modelRow);
+  modelRow.props.onPress();
+  tree = render();
+  text = collectText(tree);
+  assert.ok(text.includes("Provider: anthropic"));
+  assert.ok(!text.includes("Provider: openai"));
+  assert.equal(findNodes(tree, (n) => n.type === "canvas" && n.props.key === "tps-detail-branch").length, 1);
+  const branch = findNodes(tree, (n) => n.type === "canvas" && n.props.key === "tps-detail-branch")[0];
+  assert.match(branch.props.shapes[0].d, /^M /);
+  assert.equal(branch.props.shapes[0].kind, "path");
+  // Expand an interval item to show its range details.
+  const intervalRow = findNodes(tree, (n) => n.type === "row" && n.props.role === "button" && /Show details/.test(n.props.label || "") && !/claude|gpt/.test(n.props.label || ""))[0];
+  assert.ok(intervalRow);
+  intervalRow.props.onPress();
+  tree = render();
+  text = collectText(tree);
+  assert.ok(text.some((line) => line.startsWith("First / last:")));
+  assert.ok(text.some((line) => line.startsWith("Low / high:")));
+  assert.equal(findNodes(tree, (n) => n.type === "canvas" && n.props.key === "tps-detail-branch").length, 2);
+  // Collapsing the model hides its provider again.
+  findNodes(tree, (n) => n.type === "row" && n.props.role === "button" && /claude-opus-5\.5/.test(n.props.label || ""))[0].props.onPress();
+  assert.ok(!collectText(render()).includes("Provider: anthropic"));
+  h.dispose();
+});
+
+test("exposes all six chart intervals and applies each bucket size", (t) => {
+  const T0 = makeT0();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
+  const h = createHarness();
+  const settings = h.stores.get("settings");
+  const page = h.settingsPages[0].render(h.view, {});
+  const seg = findNodes(page, (n) => n.type === "segmented" && n.props.key === "tps-history-interval-segmented")[0];
+  assert.deepEqual(seg.props.items.map((i) => i.id), ["60", "300", "1800", "3600", "18000", "86400"]);
+  assert.deepEqual(seg.props.items.map((i) => i.label), ["1min", "5min", "30min", "1h", "5h", "24h"]);
+  h.stores.get("samples").Set([
+    { t: T0 - 50 * 60000, tokens: 10, ms: 1000, model: "m", id: "old" },
+    { t: T0, tokens: 20, ms: 1000, model: "m", id: "now" },
+  ]);
+  const render = () => h.panels[0].render(h.view, { width: 440 });
+  for (const seconds of ["60", "300", "1800", "3600", "18000", "86400"]) {
+    const panel = render();
+    findNodes(panel, (n) => n.type === "segmented" && n.props.key === "tps-history-panel-interval")[0].props.onChange({ value: seconds });
+    assert.equal(String(settings.Get().interval), seconds);
+    const next = render();
+    const chart = findNodes(next, (n) => n.type === "canvas" && n.props.key === "tps-history-chart")[0];
+    assert.ok(chart, `missing chart for ${seconds}`);
+    assert.ok(chart.props.shapes.length < 2048);
+    assert.equal(findNodes(next, (n) => n.type === "segmented" && n.props.key === "tps-history-panel-interval-bottom")[0].props.value, seconds);
+  }
+  // At 1min the 50-minute-old sample falls outside the 48-bucket view; at 5min it is included.
+  settings.Set({ ...settings.Get(), interval: 60 });
+  const one = render();
+  const chart = findNodes(one, (n) => n.type === "canvas" && n.props.key === "tps-history-chart")[0].props;
+  chart.onPointerDown({ nx: 0.9999 });
+  assert.equal(h.dialogCalls.at(-1).data.end - h.dialogCalls.at(-1).data.start, 60000);
+  const details = collectText(h.dialogs[0].render(h.view, h.dialogCalls.at(-1)));
+  assert.ok(details.includes("1 step"));
+  assert.ok(details.includes("20 tok/s"));
+  assert.ok(!details.includes("10 tok/s"));
   h.dispose();
 });
