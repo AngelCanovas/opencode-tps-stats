@@ -1,4 +1,4 @@
-# TPS Stats — token speed and usage stats for OpenCode Desktop
+# TPS Stats for OpenCode Desktop
 
 [![CI](https://github.com/AngelCanovas/opencode-tps-stats/actions/workflows/ci.yml/badge.svg)](https://github.com/AngelCanovas/opencode-tps-stats/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -6,76 +6,106 @@
 [![GUI contract 1.22](https://img.shields.io/badge/GUI%20contract-1.22-informational)](https://opencode.ai/docs/build/plugins/gui)
 [![Languages: 9](https://img.shields.io/badge/languages-9-2ea44f)](gui/locales)
 
-An [OpenCode Desktop](https://opencode.ai) plugin that shows **tokens per second (`tok/s`)** while the model streams and keeps an **hourly throughput history** across sessions and models, so you can spot provider or model slowdowns at certain times of day.
+See how much of your subscription you've used, how fast the model is responding, and which subagents are active without leaving the conversation.
 
-The interface follows the app's own design language: semantic tokens, native components, keyboard shortcut, command palette entry, slash command and a settings page, with the same compact ledger style as the built-in **Context** panel.
+![OpenCode Desktop streaming a reply with token speed and subscription usage beside the selected model](assets/chat-live.gif)
 
-## Features
-
-- **Prompt speed** — beside the model, `~42.3 tok/s` is a rolling live estimate while the model streams; during tool calls and idle time the tilde disappears and the value returns to the weighted average of completed steps in this conversation. Before the first measurement the idle value is hidden. Its toolbar slot has a fixed width so changing values never move the quota indicator on the same line. Click it to open the stats panel.
-- **Subscription quota (OpenCode Go)** — with **Show subscription quota** enabled and a Go model selected, the prompt toolbar shows the tok/s indicator first next to the selected model, followed by quota (`68% 5h · 82% 7d · 50% 30d`) with tight spacing around the `·` separators; the inline chat line keeps quota before live tok/s and the pill capsule shows speed then quota. Each window is yellow above 75% used and red when exhausted (`limited` or 100%); crossing into warning triggers a soft blink. The host usage route is tried first; for API-key OpenCode Go installs without a Console session, the plugin reads the local provider key in memory and queries the OpenCode Go usage endpoint as a fallback. Other providers, missing responses and expired windows leave quota hidden. The same indicator appears in the chat line and pill.
-- **Optional live tok/s below the chat message** — enable **Live tok/s below chat message** to move the live estimate (with quota on its left and the active subagent count) under the active response and clear the prompt speed. The default remains the prompt display; there is no separate Minimal view toggle.
-- **Optional speed pill above prompt** — enable **Fixed speed pill above prompt** in Panel settings to replace the prompt speed area with the live/last-hour pill. The pill shows speed first and then quota, using the same shaded normal quota, yellow warning (>75%) and red exhausted colors as the prompt, with faint `·` separators, percentages attached to `%`, no leading `·`, and a wider gap between speed and quota; the capsule is pinned out of flow in a zero-height slot so showing it does not shift the timeline; clicking opens the wrapped detail popover with quota, full model name, last-hour average, peak step and the panel shortcut, plus a separate active subagent pill.
-- **Token stats panel** — native side panel (also available in narrow windows), chart-first like the Context panel; its header shows context cache usage (`percent` + compact `used / model total`) when the session has usage and the model exposes a context limit:
-  - **Bars**, **Line**, **Candles**, **Spark** and **Tokens**. Each candle covers one interval: the body runs from first to last step speed and the wick from lowest to highest. The gold line is the token-weighted three-point rate over consecutive populated intervals; gaps mean no measurements.
-  - **1min / 5min / 30min / 1h / 5h / 24h** interval presets in the top strip above the chart (and Settings → TPS Stats). The chart shows the latest 48 intervals of the selected size, aligned to local time, with weighted average or token total and percentage change between first and last populated intervals. Hover for a crosshair, click an interval for a statistics dialog (weighted average, median, P95, extremes, tokens, measured time and models), or use **Details** for the period.
-  - **Recorded history**, **By model**, **Average by interval** and **Panel settings** fold independently and remember their state; headers follow the Context tab style (hover highlight, no leading chevron). The chart and interval controls stay visible. **Recorded history** includes a **Compactions** count with expandable details (automatic/manual split, last compaction time and model, compaction tokens and cost); completed `session.compaction.ended` events are recorded with duplicate suppression and capped recent history. **By model** shows only the concrete model name; clicking a row expands its provider line (with providers icon) tied to the row above by an L-shaped list connector. **Average by interval** rows use clock icons and the same connector for range and measured-time details; the hour dialog follows it for model providers. Clear history requires confirmation and resets samples, session averages and compaction totals.
-- **Tab shortcut in the + menu:** the launcher entry is a `session.panel` menu item that shows the published `Ctrl+Alt+S` command shortcut next to **Token stats** while keeping the same panel and shortcut action.
-- **History across sessions and servers** — per-step samples persist in OpenCode's global plugin store (up to 2,000 recent steps), surviving restarts, new sessions and server switches. Duplicate events from multiple windows are deduplicated.
-- **Subagents included by default** — live estimates and global history include descendant sessions. The prompt average counts only steps of the selected conversation. The subagent pill appears whenever subagents are active and **Include subagents** is enabled, independent of the fixed speed pill setting; click it for individual speeds, and each row also shows its context progress ring and compact `used/limit` value (e.g. `723k/1M`) when the session exposes usage and the model exposes a context limit.
-- **Keyboard and commands** — `Ctrl+Alt+S` (`⌘⌥S` on macOS) toggles the panel, `/speed` toggles it from the prompt and **Toggle Token stats panel** is in the command palette; the shortcut is also shown beside **Token stats** in the + menu.
-- **Configuration** — descriptive settings for **Live tok/s below chat message**, **Fixed speed pill above prompt**, **Include subagents in speed**, **Show subscription quota**, **Chart interval**, **Instant speed smoothing**, **Chart style** and **Clear stored speed history**, available in **Settings → TPS Stats** and the Token stats panel; changes save immediately.
-- **9 interface languages** — English, Spanish, French, German, Italian, Dutch, Japanese, Simplified Chinese and Traditional Chinese, following the app's locale and number formatting.
-- **No extra dependencies** — host UI components and locale catalogs. No telemetry; the only external request is the OpenCode Go usage fallback when the host usage route lacks Go meters, using the local provider key in memory only.
-
-## Screenshots and demo
-
-### Live token speed in the chat
-
-![Prompt tok/s first next to the selected model followed by compact colored Go quota, updating while dynamic assistant messages stream](assets/chat-live.gif)
-
-![Fixed pill detail with wrapped full model name, subscription quota and last-hour average](assets/pill-detail.png)
-
-### Inline chat speed and quota
-
-![Live tok/s and colored quota line updating below Thinking](assets/inline-chat.gif)
-
-### Token stats panel and in-panel settings
-
-![Token stats panel with interval selector, speed chart, compaction count, model/provider details and panel settings](assets/speed-panel.png)
-
-### Subagents
-
-![Speed pill and subagent pill with the detail popover showing per-subagent context rings, compact context values and speeds](assets/subagents.gif)
-
-Captures are rendered with OpenCode Desktop. Demo screenshots inject synthetic history, quota values or active subagents and label that in [assets/README.md](assets/README.md).
-
-## Requirements
-
-- **OpenCode Desktop 2.7.0 or later** (the native Rune desktop app, GUI plugin contract `1.22`).
-- Linux, macOS or Windows.
-
-The old Electron desktop (< 2.6) and the terminal TUI are not supported.
+*Rendered in OpenCode Desktop with [demo usage data](assets/README.md).*
 
 ## Installation
 
-### From GitHub (recommended)
+Requires [OpenCode Desktop](https://opencode.ai) 2.7.0 or later on Linux, macOS or Windows and the `opencode` CLI. The interface uses the native Rune app's experimental GUI contract 1.22. It does not appear in the terminal or the legacy Electron app.
 
 ```sh
 opencode plugin add github:AngelCanovas/opencode-tps-stats
 ```
 
-Restart OpenCode Desktop if it was already open. OpenCode asks you to approve the plugin on first run and again after each update; it requests no privileged capabilities (`process`, `network`, `workspace-write`, `server-write`, etc.). You can enable or reload it under **Settings → Extensions → Plugins**.
+1. In Desktop, select the app's own server. Open **Settings → Extensions → Plugins** and approve **TPS Stats**.
+2. Send a message. The `~` beside the model marks a live estimate. Once the step finishes, the indicator shows the measured conversation average.
+3. Click the indicator or type `/speed` to open **Token stats**. The keyboard shortcut is `Ctrl+Alt+S` (`⌘⌥S` on macOS).
 
-### Manual (local folder)
+The package includes a [server component](server/index.mjs) that observes Codex usage on existing responses. Server plugins run inside OpenCode. Review [permissions and data handling](#privacy-and-security) before installing. Desktop asks for approval again when GUI files change.
+
+**Upgrading from a manual copy?** Move the old `gui/` copy outside `~/.config/opencode/plugins/` before installing the package. The GUI ID stays `tps-history` to preserve history. Go usage now comes from OpenCode Console only.
+
+[Subscription support](#subscription-quota) · [Update or remove](#manage-the-plugin) · [How speed is measured](#how-the-numbers-are-measured) · [Release notes](CHANGELOG.md)
+
+## Features
+
+### Monitor subagents
+
+Open the subagent indicator to see each active agent's speed and context usage, such as `48k / 200k`. **Include subagents** is on by default and works independently of the fixed speed pill. The conversation average counts only the main session.
+
+![Two active subagents with separate context rings and speed estimates](assets/subagents.gif)
+
+### Choose where the numbers appear
+
+By default, speed and quota sit beside the model. In **Settings → TPS Stats** or **Panel settings**, choose **Fixed speed pill above prompt** for a persistent summary, or **Live tok/s below chat message** for an inline reading.
+
+<details>
+<summary>Preview the fixed pill and inline mode</summary>
+
+![Fixed pill showing subscription usage, model and last-hour average](assets/pill-detail.png)
+
+![Inline quota and token speed below the active assistant message](assets/inline-chat.gif)
+
+</details>
+
+### Compare performance over time
+
+The panel keeps up to 2,000 measured steps across sessions. Pick one of six intervals from one minute to one day. The chart shows the last 48 intervals as bars, a line, candles, a sparkline or token volume. Click a bucket to inspect it or choose **Details** for the whole period.
+
+Expand a model to check its provider, compare averages by interval, or inspect automatic and manual compactions. A context ring shows how much of the current model's context window is in use when both values are available.
+
+<details>
+<summary>View the chart, breakdowns and panel settings</summary>
+
+![Token stats panel with chart controls, context usage, model breakdown and settings](assets/speed-panel.png)
+
+</details>
+
+All five [demo captures](assets/README.md) use the Desktop renderer. Some readings, history and subagent sessions are synthetic.
+
+## Subscription quota
+
+Percentages show **usage**, so 80% means 20% remains. Each window is independent. A value above 75% turns yellow; an exhausted window turns red. Turn off **Show subscription quota** to hide readings in all views.
+
+| Selected provider | Source | Windows |
+| --- | --- | --- |
+| ChatGPT / Codex (`openai`) | `x-codex-*` response headers or `codex.rate_limits` WebSocket events | 5h and/or 7d, identified by duration |
+| Claude Agent (`claude-agent`) | `native["claude-agent"].rateLimit` at the end of a step | 5h and/or 7d |
+| OpenCode Go (`opencode-go`) | OpenCode Console usage for the current workspace | 5h, 7d, monthly (`30d` denotes the billing cycle) |
+
+ChatGPT readings require the server component. [OpenCode may use HTTP](https://opencode.ai/docs/providers/) for providers with HTTP hooks. Claude Agent reports usage at step completion through [native step metadata](https://github.com/anomalyco/opencode/blob/v2.7.0/packages/core/src/plugin/provider/claude-agent/language-model/convert-claude-stream.ts). An Anthropic API key alone does not provide Claude plan usage.
+
+**No quota visible?** Start a response in the current session. ChatGPT and Claude Agent need a fresh reading after a reload or account change. If a provider omits a window or its reset time has passed, that window stays hidden. Go accounts using only an API key may have no Console meters. Context usage and API request limits are separate from subscription usage.
+
+## Manage the plugin
+
+### Updates
+
+To check the installation and update it manually:
 
 ```sh
-git clone https://github.com/AngelCanovas/opencode-tps-stats.git
-mkdir -p ~/.config/opencode/plugins/opencode-tps-stats
-cp -r opencode-tps-stats/gui/. ~/.config/opencode/plugins/opencode-tps-stats/
+opencode plugin list
+opencode plugin update github:AngelCanovas/opencode-tps-stats
 ```
 
-OpenCode Desktop discovers GUI plugins in `~/.config/opencode/plugins`. Reload or restart the app.
+On a fresh OpenCode 2.7.0 server, the first list can be empty while plugins load. Open a workspace or run `opencode models`, then check `opencode plugin list` again. The installed package ID is `opencode-tps-stats`.
+
+The plain GitHub target stays on the installed revision until you update it. To follow the main branch automatically, use `github:AngelCanovas/opencode-tps-stats#main` **instead** when installing. See [OpenCode's plugin guide](https://opencode.ai/docs/plugins/#manage).
+
+### Local development
+
+Clone the repository and add its absolute directory to the `plugins` array in your global `opencode.json(c)`:
+
+```json
+{
+  "plugins": ["/absolute/path/to/opencode-tps-stats"]
+}
+```
+
+Use the checkout root to load both the server hooks and the Desktop interface. Avoid enabling a local and a GitHub installation at the same time.
 
 ### Uninstall
 
@@ -83,15 +113,7 @@ OpenCode Desktop discovers GUI plugins in `~/.config/opencode/plugins`. Reload o
 opencode plugin remove github:AngelCanovas/opencode-tps-stats
 ```
 
-For a manual install, delete `~/.config/opencode/plugins/opencode-tps-stats`. Use **Clear history** in the Token stats panel before removing it to delete stored samples, session averages and compaction counts.
-
-## Usage
-
-1. Send a prompt in any session.
-2. Watch the prompt beside the selected model: `~42 tok/s` during generation. Enable **Live tok/s below chat message** to show the live value (with quota on its left) under the active response and hide the prompt speed.
-3. When a step completes, the prompt falls back to the weighted session average without `~`; idle time, other conversations and chart changes do not alter it.
-4. Open **Token stats** from the indicator, `/speed`, the command palette or `Ctrl+Alt+S` (`⌘⌥S` on macOS); the + menu entry for **Token stats** also shows the shortcut. Pick an interval in the top strip, switch chart style, fold sections, click a model, interval or compaction row for details, or click the chart for an interval dialog.
-5. Tune the named settings in **Settings → TPS Stats** or the panel; enabling **Fixed speed pill above prompt** swaps the prompt toolbar for the pill capsule with colored quota and subagents.
+For a local checkout, remove its path from `plugins`. To delete stored data, use **Clear history** in the panel before uninstalling.
 
 ## How the numbers are measured
 
@@ -99,11 +121,11 @@ For a manual install, delete `~/.config/opencode/plugins/opencode-tps-stats`. Us
 
 - Counts characters from `session.text.delta` and `session.reasoning.delta` and divides by `4` characters per token.
 - The instantaneous rate uses a sliding window selected by **Live window** (1, 2 or 3 seconds; default 2 s). The first window uses the time since the first token, or the first delta if the token event is missed, so slowdowns and speedups show up within seconds instead of being averaged over the whole step.
-- **Include subagents** adds active descendants to the live reading. The subagent pill appears independently of the fixed speed pill setting and uses a token-weighted average across active descendants.
+- **Include subagents** adds active descendants to the live reading. The subagent pill appears independently of the fixed speed pill setting and uses an average weighted by the number of characters each active descendant has streamed.
 - Delta-driven redraws are coalesced across sessions to at most 10 per second; lifecycle events (start, stream end, expiry, settings) redraw immediately. A live value goes stale after 4 seconds without activity, and the expiry timer is re-armed by the first token and every delta.
 - Always prefixed with `~` and described as an estimate in tooltips — it is not a model-specific tokenizer, and hidden reasoning or tool arguments cannot be estimated from visible text.
 
-### Exact step rate (history)
+### Measured step rate (history)
 
 - The provider reports token counts, not throughput. The rate is calculated as `(output + reasoning) tokens / active window` from the provider's reported `output + reasoning` counts in `session.step.ended`.
 - Uses the server timestamps that OpenCode Desktop injects as `eventCreated` on `session.step.first-token` and `session.step.streamed`, plus `started` from `session.step.started`. Only fully observed steps with ordered timestamps are recorded; partial data from a mid-stream reload, a failed step or a missing boundary is never invented. Durations use the server timestamps; the stored sample timestamp is local receipt time, so server clock skew does not drop valid samples.
@@ -123,8 +145,8 @@ For a manual install, delete `~/.config/opencode/plugins/opencode-tps-stats`. Us
 
 ## Privacy and security
 
-- **Quota data**: for OpenCode Go, the plugin first uses `Server.Resource` to read `/api/experimental/usage/limits` from the connected OpenCode server for the selected workspace. If that response has no Go meters (API-key installations with no Console session), it reads the provider key from the local server's `/api/provider/opencode-go` response in memory only and calls `https://opencode.ai/zen/go/v1/usage` through the host's `Http.FetchAsync` with a 10 second timeout. Only valid, unexpired percentages are displayed; the key and response are never persisted, logged or sent anywhere else, quota is cached in memory per minute, and colors/pulse reflect only the reported usage.
-- **No privileged capabilities**: the GUI manifest declares none of OpenCode's privileged capabilities.
+- **Quota data**: the server hooks read specific Codex quota headers and limit frames from existing traffic. They publish an ephemeral `rpc.tps-stats.quota` event containing session ID, provider ID, percentages and reset times to subscribed clients. The GUI keeps up to 256 snapshots in memory. Go uses the read-only `/api/experimental/usage/limits` resource. No quota data is written to plugin stores.
+- **Permissions**: the GUI requests no privileged capabilities. The display toggle affects the GUI only. To stop the server hooks as well, remove the package or disable its server ID (`-opencode-tps-stats`) in your plugin configuration.
 - **Minimal surface**: no dependencies, no build step, no dynamic code evaluation, no HTML/CSS injection; all rendering uses the host's typed `ui.*` nodes and semantic tokens.
 - **Defensive input handling**: event payloads and stored samples are validated, reconstructed from expected fields and bounded; active trackers are capped at 64 per window, history at 2,000 samples, subagent relationship bookkeeping is bounded, and model strings are stripped of control and bidirectional formatting characters and truncated. Persisted step IDs never contain raw server addresses (non-local servers use a short hash).
 - **Easy to remove**: see [Uninstall](#uninstall). History can be cleared from the panel or settings page.
@@ -143,7 +165,7 @@ Found a security issue? See [SECURITY.md](SECURITY.md) for private reporting.
 
 ## Prior art and alternatives
 
-Token-speed plugins for OpenCode already exist; this project does not claim to be the first live TPS meter. The built-in desktop app also shows a settled per-response `tok/s` in its reply footer. This plugin focuses on **persisted hourly throughput history** with a per-model breakdown in a native, Context-style panel, alongside a compact live indicator.
+OpenCode Desktop already shows a final `tok/s` in the reply footer. TPS Stats adds live feedback, subscription usage and a history you can explore by interval and model.
 
 Other projects worth a look:
 
@@ -157,13 +179,13 @@ Other projects worth a look:
 
 ## Development
 
-No build step is required; the desktop app loads the folder directly. Node 22+ is only needed for the tests.
+No build step or runtime dependencies are required. Run the tests with Node.js 22 or later.
 
 ```sh
 npm test
 ```
 
-The test suite mocks the OpenCode GUI plugin host (`@opencode/plugin`, `@opencode/ui`, services, shared stores, version-sensitive memos, dialogs and the locale service) and covers:
+The tests use synthetic server responses and a mock Desktop host. They cover:
 
 - manifest/package/locale consistency and placeholder parity across all nine catalogs;
 - slot, pill, panel, command, keyboard shortcut, slash command and settings page registration;
@@ -176,21 +198,17 @@ The test suite mocks the OpenCode GUI plugin host (`@opencode/plugin`, `@opencod
 - prompt toolbar ordering with tok/s first and quota after; subagent rows with context progress ring and compact `used/limit`; pill capsule with prompt-style quota colors, faint `·` separators, no leading separator and a wider speed gap; speed formatting across locales; wrapped detail popover showing quota, the full model name and last-hour average;
 - inline chat line with quota cleared from prompt, optional pills, session isolation across servers, idle stability, reload and history clearing;
 - canvas chart modes, candle statistics, six chart intervals (1min–24h), pointer interaction, period dialog, quota colors/pulse/toggle and persistent hover-header sections with no leading chevrons;
-- OpenCode Go provider-key fallback with host usage signed out, key never persisted; compaction counts/details, duplicate suppression and history reset;
+- ChatGPT HTTP and WebSocket quota, Claude usage, unavailable Console data, invalid and expired windows, account changes and session isolation; compaction counts/details, duplicate suppression and history reset;
 - model rows have no leading icon; provider/interval details expand with L-shaped connectors and icons; + menu launcher exposes the published toggle shortcut;
 - settings page and in-panel controls (live chat, pills, subagents, quota, live smoothing, chart style, interval), destructive confirmation for history clearing, corrupt stores, malformed events, DST hour disambiguation, date labels and fractional-offset time zones;
 - contribution withdrawal and timer disposal.
 
-Try a local copy in the real app:
-
-```sh
-opencode-desktop --plugin-dir "$PWD/gui"
-# or copy gui/ into ~/.config/opencode/plugins/opencode-tps-stats/ and reload
-```
+See [Local development](#local-development) to load both parts from a checkout.
 
 ### Project layout
 
 ```text
+server/index.mjs     # Passive usage hooks and the quota event schema
 gui/
   plugin.toml        # GUI plugin manifest (display name TPS Stats; internal id tps-history kept for stored-data compatibility)
   init.js            # Window half: events, store, slots, pill capsule/popover, panel, command, settings page

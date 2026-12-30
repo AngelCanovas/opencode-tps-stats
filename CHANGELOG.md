@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.5.0] — 2026-12-30
+
+### Added
+
+- A server component reads ChatGPT/Codex quota headers and WebSocket limit events. The GUI reads Claude Agent quota from native step metadata. Desktop shows reported 5h and weekly usage for the selected provider and session. Install the complete package for these events.
+
+### Changed
+
+- Removed direct Go provider-key access and the HTTP fallback. Go usage now comes solely from OpenCode Console. API-key-only installations may lose the quota display.
+- Updated installation instructions, privacy notes and quota descriptions in all nine locales.
+
+### Fixed
+
+- Desktop initialization no longer requests the privileged HTTP service.
+- Pass the active server to the panel's context lookup and allow full-period details for 5h and daily buckets across daylight saving changes.
+
 ## [1.4.3] — 2026-12-30
 
 ### Changed
