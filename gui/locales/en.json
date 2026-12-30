@@ -41,8 +41,8 @@
   "settings.description": "Control the live token speed indicator and the hourly throughput history.",
   "settings.inline.title": "Live tok/s in chat",
   "settings.inline.description": "Show the streaming speed line under the active assistant turn",
-  "settings.pill.title": "Composer pill",
-  "settings.pill.description": "Show the compact speed summary above the prompt",
+  "settings.pill.title": "Composer pills",
+  "settings.pill.description": "Show the overall and subagent speed pills above the prompt",
   "settings.window.title": "History window",
   "settings.window.description": "Hours shown in the Speed panel chart and table",
   "settings.window.hours": "{{count}}h",
@@ -66,5 +66,10 @@
   "settings.subagents.description": "Include descendant subagents in live speed and history; when off, subagent activity is ignored",
   "panel.otherModels": "Other models",
   "subagentPill.label.one": "1 subagent · {{value}}",
-  "subagentPill.label.other": "{{count}} subagents · {{value}}"
+  "subagentPill.label.other": "{{count}} subagents · {{value}}",
+  "settings.live.title": "Live window",
+  "settings.live.description": "Seconds in the rolling window for the live speed estimate",
+  "settings.live.seconds": "{{count}}s",
+  "panel.config": "Panel settings",
+  "panel.configHint": "Saved automatically"
 }

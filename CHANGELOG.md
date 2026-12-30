@@ -4,6 +4,20 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] — 2026-12-30
+
+### Added
+
+- **Panel settings** section inside the Speed panel: inline chat line, composer pills, Include subagents, Live window (1/2/3 s), History window (6/12/24/48 h) and Clear history, all editable without opening Settings.
+- Configurable **Live window** setting (default 2 s, options 1/2/3 s) for the rolling live estimate, available in both the Speed panel and Settings → TPS History.
+- Screenshots and GIFs rendered by OpenCode Desktop (chat, panel, subagents) in `assets/`, with `assets/README.md` capture notes and demo-data disclosure.
+- `AGENTS.md` (architecture, invariants and change checklist for AI agents/contributors) and `CONTRIBUTING.md`.
+
+### Changed
+
+- Composer pill option labels/descriptions now refer to composer pills (overall speed and subagent pills) across all nine locales.
+- Test suite expanded to 32 tests, including in-panel settings and configurable live window coverage.
+
 ## [1.0.0] — 2026-12-30
 
 ### Added

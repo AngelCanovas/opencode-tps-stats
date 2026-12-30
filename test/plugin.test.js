@@ -433,7 +433,7 @@ test("registers slot, pill, panel, command, settings page and keyboard shortcut"
   assert.deepEqual(h.toggled, ["main"]);
   assert.equal(h.settingsPages.length, 1);
   assert.equal(h.settingsPages[0].id, "settings");
-  assert.equal(h.settingsPages[0].entries.length, 5);
+  assert.equal(h.settingsPages[0].entries.length, 6);
   assert.ok(h.subs.every((sub) => sub.options && sub.options.server === "*"));
   h.dispose();
 });
@@ -785,12 +785,18 @@ test("settings page updates inline, pill and window options", (t) => {
   switches[2].props.onChange({ checked: true });
   assert.equal(settings.Get().subagents, true);
 
-  const segmented = findNodes(tree, (node) => node.type === "segmented")[0];
+  const segmented = findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-window-segmented")[0];
   assert.equal(segmented.props.value, "12");
   segmented.props.onChange({ value: "24" });
   assert.equal(settings.Get().windowHours, 24);
   segmented.props.onChange({ value: "999" });
   assert.equal(settings.Get().windowHours, 24);
+  const liveSegmented = findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-live-segmented")[0];
+  assert.equal(liveSegmented.props.value, "2");
+  liveSegmented.props.onChange({ value: "1" });
+  assert.equal(settings.Get().liveSeconds, 1);
+  liveSegmented.props.onChange({ value: "9" });
+  assert.equal(settings.Get().liveSeconds, 1);
 
   // Inline line hidden while off.
   startStep(h, { started: T0 });
@@ -807,6 +813,49 @@ test("settings page updates inline, pill and window options", (t) => {
   tree = h.panels[0].render(h.view, { sessionId: "ses_1", width: 440, placement: "side" });
   const bars = findNodes(tree, (node) => node.type === "box" && typeof node.props.help === "string");
   assert.equal(bars.length, 24);
+  h.dispose();
+});
+
+test("configures inline, pills, subagents and windows directly from the Speed panel", (t) => {
+  const T0 = makeT0();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
+  const h = createHarness();
+  const settings = h.stores.get("settings");
+  const panel = () => h.panels[0].render(h.view, { sessionId: "ses_1", width: 440, placement: "side" });
+
+  let tree = panel();
+  const switches = findNodes(tree, (node) => node.type === "switch");
+  assert.equal(switches.length, 3);
+  switches[0].props.onChange({ checked: false });
+  assert.equal(settings.Get().inline, false);
+  switches[1].props.onChange({ checked: false });
+  assert.equal(settings.Get().pill, false);
+  switches[2].props.onChange({ checked: false });
+  assert.equal(settings.Get().subagents, false);
+  const live = findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-live")[0];
+  live.props.onChange({ value: "3" });
+  assert.equal(settings.Get().liveSeconds, 3);
+  const history = findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-window")[0];
+  history.props.onChange({ value: "48" });
+  assert.equal(settings.Get().windowHours, 48);
+  history.props.onChange({ value: "99" });
+  assert.equal(settings.Get().windowHours, 48);
+
+  tree = panel();
+  const again = findNodes(tree, (node) => node.type === "switch");
+  assert.deepEqual(again.map((node) => node.props.checked), [false, false, false]);
+  assert.equal(findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-live")[0].props.value, "3");
+  assert.equal(findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-window")[0].props.value, "48");
+  assert.match(collectText(tree).join("\n"), /Panel settings/);
+
+  // Toggling inline back on from the panel restores the chat line and keeps it reactive.
+  again[0].props.onChange({ checked: true });
+  startStep(h, { started: T0 });
+  t.mock.timers.tick(500);
+  firstToken(h, { ts: T0 + 500 });
+  t.mock.timers.tick(300);
+  h.emit("session.text.delta", { sessionID: "ses_1", assistantMessageID: "msg_1", delta: "12345678" });
+  assert.ok(h.slots[0].render(h.view, { sessionId: "ses_1", messageId: "msg_1", completed: false }));
   h.dispose();
 });
 
@@ -1136,7 +1185,7 @@ test("labels 48-hour windows with the date and keeps all 48 buckets distinct", (
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
   const h = createHarness();
   const tree = h.settingsPages[0].render(h.view, {});
-  findNodes(tree, (node) => node.type === "segmented")[0].props.onChange({ value: "48" });
+  findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-window-segmented")[0].props.onChange({ value: "48" });
   assert.equal(h.stores.get("settings").Get().windowHours, 48);
   const offset = new Date(T0).getTimezoneOffset() * 60000;
   const local = T0 - offset;

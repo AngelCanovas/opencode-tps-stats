@@ -41,8 +41,8 @@
   "settings.description": "Contrôlez l'indicateur de vitesse en direct et l'historique du débit horaire.",
   "settings.inline.title": "tok/s en direct dans le chat",
   "settings.inline.description": "Affiche la ligne de vitesse en streaming sous le tour actif de l'assistant",
-  "settings.pill.title": "Pilule du compositeur",
-  "settings.pill.description": "Affiche le résumé compact de vitesse au-dessus du champ de saisie",
+  "settings.pill.title": "Pilules du compositeur",
+  "settings.pill.description": "Affiche les pilules de vitesse globale et des sous-agents au-dessus du champ de saisie",
   "settings.window.title": "Fenêtre d'historique",
   "settings.window.description": "Heures affichées dans le graphique et le tableau du panneau Vitesse",
   "settings.window.hours": "{{count}} h",
@@ -66,5 +66,10 @@
   "settings.subagents.description": "Inclut les sous-agents descendants dans la vitesse en direct et l'historique ; désactivé, leur activité est ignorée",
   "panel.otherModels": "Autres modèles",
   "subagentPill.label.one": "1 sous-agent · {{value}}",
-  "subagentPill.label.other": "{{count}} sous-agents · {{value}}"
+  "subagentPill.label.other": "{{count}} sous-agents · {{value}}",
+  "settings.live.title": "Fenêtre en direct",
+  "settings.live.description": "Secondes de la fenêtre glissante pour l'estimation de vitesse en direct",
+  "settings.live.seconds": "{{count}} s",
+  "panel.config": "Réglages du panneau",
+  "panel.configHint": "Enregistré automatiquement"
 }

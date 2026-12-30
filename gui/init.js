@@ -8,7 +8,6 @@ const ui = require("@opencode/ui");
 const MAX_SAMPLES = 2000;
 const CHARS_PER_TOKEN = 4;
 const LIVE_STALE_MS = 4000;
-const LIVE_WINDOW_MS = 2000;
 const MAX_WINDOW_SAMPLES = 256;
 const BURST_TPS = 3000;
 const MIN_PEAK_MS = 250;
@@ -24,12 +23,13 @@ const MAX_SERVER_SKEW_MS = 86400000;
 const REDRAW_MS = 100;
 const HOUR = 3600000;
 const WINDOW_OPTIONS = [6, 12, 24, 48];
+const LIVE_OPTIONS = [1, 2, 3];
 const MAX_FAMILY = 128;
 const MAX_PARENT_LINKS = 256;
 const MAX_FAMILY_INDEX = 512;
 const MAX_REASONING_PARTS = 64;
 const OTHER_MODELS = "\u0000other";
-const DEFAULT_SETTINGS = Object.freeze({ inline: true, pill: true, windowHours: 12, subagents: true });
+const DEFAULT_SETTINGS = Object.freeze({ inline: true, pill: true, windowHours: 12, subagents: true, liveSeconds: 2 });
 
 // Match Context's tab_shared.js and tab_ledger.js.
 const LINE = { size: 13, weight: "regular", lineHeight: 16, tracking: -0.04, color: "text-chrome" };
@@ -69,6 +69,7 @@ module.exports = plugin.defineWindow((ctx) => {
       pill: raw.pill !== false,
       windowHours: WINDOW_OPTIONS.includes(raw.windowHours) ? raw.windowHours : DEFAULT_SETTINGS.windowHours,
       subagents: raw.subagents !== false,
+      liveSeconds: LIVE_OPTIONS.includes(raw.liveSeconds) ? raw.liveSeconds : DEFAULT_SETTINGS.liveSeconds,
     };
   }
 
@@ -561,7 +562,7 @@ module.exports = plugin.defineWindow((ctx) => {
         s.reasoningParts.set(ordinal, (s.reasoningParts.get(ordinal) || 0) + d.delta.length);
       }
     }
-    const cutoff = now - LIVE_WINDOW_MS;
+    const cutoff = now - getSettings().liveSeconds * 1000;
     s.window.push({ at: now, chars: d.delta.length });
     while (s.window.length > 0 && s.window[0].at <= cutoff) s.window.shift();
     while (s.window.length > MAX_WINDOW_SAMPLES) s.window.shift();
@@ -982,6 +983,23 @@ module.exports = plugin.defineWindow((ctx) => {
           ),
           ui.settingsRow(
             {
+              id: "tps-history-live",
+              title: I18n.T("settings.live.title"),
+              description: I18n.T("settings.live.description"),
+            },
+            ui.segmented({
+              key: "tps-history-live-segmented",
+              items: LIVE_OPTIONS.map((s) => ({ id: String(s), label: I18n.T("settings.live.seconds", { count: s }) })),
+              value: String(cur.liveSeconds),
+              showLabels: true,
+              onChange: view.Handler((event) => {
+                const seconds = Number(event.value);
+                if (LIVE_OPTIONS.includes(seconds)) updateSettings({ liveSeconds: seconds });
+              }),
+            }),
+          ),
+          ui.settingsRow(
+            {
               id: "tps-history-window",
               title: I18n.T("settings.window.title"),
               description: I18n.T("settings.window.description"),
@@ -1016,6 +1034,69 @@ module.exports = plugin.defineWindow((ctx) => {
         return ui.settingsList({ key: "tps-history-settings-list", title: I18n.T("settings.title") }, rows);
       },
     );
+  }
+
+  function panelConfig(view, cur) {
+    function row(label, control) {
+      return ui.row(
+        { w: "full", h: 34, px: 12, gap: 8, align: "center", justify: "between" },
+        [
+          ui.text(label, { ...LINE, grow: 1, shrink: true, minW: 0, truncate: true }),
+          control,
+        ],
+      );
+    }
+    const divider = () => ui.box({ w: "full", h: 0.5, fill: "border-weak" });
+    return ui.col({ w: "full", gap: 4 }, [
+      ui.row({ w: "full", h: 20, align: "center", justify: "between" }, [
+        ui.text(I18n.T("panel.config"), SUB),
+        ui.text(I18n.T("panel.configHint"), MICRO),
+      ]),
+      ui.col({ ...CARD, pad: 0.5 }, [
+        row(I18n.T("settings.inline.title"), ui.switch({
+          key: "tps-history-panel-inline",
+          label: I18n.T("settings.inline.title"),
+          checked: cur.inline,
+          onChange: view.Handler((event) => updateSettings({ inline: event.checked === true })),
+        })),
+        divider(),
+        row(I18n.T("settings.pill.title"), ui.switch({
+          key: "tps-history-panel-pill",
+          label: I18n.T("settings.pill.title"),
+          checked: cur.pill,
+          onChange: view.Handler((event) => updateSettings({ pill: event.checked === true })),
+        })),
+        divider(),
+        row(I18n.T("settings.subagents.title"), ui.switch({
+          key: "tps-history-panel-subagents",
+          label: I18n.T("settings.subagents.title"),
+          checked: cur.subagents,
+          onChange: view.Handler((event) => updateSettings({ subagents: event.checked === true })),
+        })),
+        divider(),
+        row(I18n.T("settings.live.title"), ui.segmented({
+          key: "tps-history-panel-live",
+          items: LIVE_OPTIONS.map((s) => ({ id: String(s), label: I18n.T("settings.live.seconds", { count: s }) })),
+          value: String(cur.liveSeconds),
+          showLabels: true,
+          onChange: view.Handler((event) => {
+            const seconds = Number(event.value);
+            if (LIVE_OPTIONS.includes(seconds)) updateSettings({ liveSeconds: seconds });
+          }),
+        })),
+        divider(),
+        row(I18n.T("settings.window.title"), ui.segmented({
+          key: "tps-history-panel-window",
+          items: WINDOW_OPTIONS.map((h) => ({ id: String(h), label: I18n.T("settings.window.hours", { count: h }) })),
+          value: String(cur.windowHours),
+          showLabels: true,
+          onChange: view.Handler((event) => {
+            const hours = Number(event.value);
+            if (WINDOW_OPTIONS.includes(hours)) updateSettings({ windowHours: hours });
+          }),
+        })),
+      ]),
+    ]);
   }
 
   function register() {
@@ -1079,7 +1160,7 @@ module.exports = plugin.defineWindow((ctx) => {
                   ...LINE, size: 16, weight: "medium", lineHeight: 20, tabular: true, noWrap: true, shrink: false,
                 }),
                 ui.text(current != null ? I18n.T("panel.live") : I18n.T("panel.current"), {
-                  ...LINE, color: "text-muted", grow: current == null ? 1 : 0, minW: 0, truncate: true,
+                  ...LINE, color: "text-muted", noWrap: true, shrink: false,
                 }),
               ];
               if (current != null && summary.subagents > 0) {
@@ -1087,7 +1168,7 @@ module.exports = plugin.defineWindow((ctx) => {
                   ...SUB, color: "text-weaker", noWrap: true, shrink: true,
                 }));
               }
-              const body = [ui.row({ w: "full", align: "center", gap: 7 }, header)];
+              const body = [ui.row({ w: "full", align: "center", gap: 7 }, header), panelConfig(view, curSettings)];
               if (!all.count) {
                 body.push(ui.col({ ...CARD, py: 32, px: 16, center: true, gap: 4 }, [
                   ui.text(I18n.T("panel.emptyTitle"), { ...LINE, weight: "medium" }),
@@ -1174,6 +1255,12 @@ module.exports = plugin.defineWindow((ctx) => {
             title: I18n.T("settings.subagents.title"),
             description: I18n.T("settings.subagents.description"),
             keywords: "subagents children family live history",
+          },
+          {
+            id: "tps-history-live",
+            title: I18n.T("settings.live.title"),
+            description: I18n.T("settings.live.description"),
+            keywords: "live rolling window seconds smooth speed",
           },
           {
             id: "tps-history-window",

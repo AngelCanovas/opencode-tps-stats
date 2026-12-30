@@ -41,8 +41,8 @@
   "settings.description": "Steuert die Live-Geschwindigkeitsanzeige und den stündlichen Durchsatzverlauf.",
   "settings.inline.title": "Live-tok/s im Chat",
   "settings.inline.description": "Zeigt die Streaming-Geschwindigkeit unter dem aktiven Assistenten-Schritt",
-  "settings.pill.title": "Composer-Pille",
-  "settings.pill.description": "Zeigt die kompakte Geschwindigkeitsübersicht über dem Eingabefeld",
+  "settings.pill.title": "Composer-Pillen",
+  "settings.pill.description": "Zeigt die Geschwindigkeitspillen für Gesamt und Unteragenten über dem Eingabefeld",
   "settings.window.title": "Verlaufsfenster",
   "settings.window.description": "Stunden, die im Diagramm und in der Tabelle des Geschwindigkeitspanels angezeigt werden",
   "settings.window.hours": "{{count}} Std.",
@@ -66,5 +66,10 @@
   "settings.subagents.description": "Bezieht nachgeordnete Unteragenten in Live-Geschwindigkeit und Verlauf ein; deaktiviert wird ihre Aktivität ignoriert",
   "panel.otherModels": "Weitere Modelle",
   "subagentPill.label.one": "1 Unteragent · {{value}}",
-  "subagentPill.label.other": "{{count}} Unteragenten · {{value}}"
+  "subagentPill.label.other": "{{count}} Unteragenten · {{value}}",
+  "settings.live.title": "Live-Fenster",
+  "settings.live.description": "Sekunden im gleitenden Fenster für die Live-Geschwindigkeitsschätzung",
+  "settings.live.seconds": "{{count}} s",
+  "panel.config": "Paneleinstellungen",
+  "panel.configHint": "Automatisch gespeichert"
 }

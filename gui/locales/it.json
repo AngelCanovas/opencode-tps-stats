@@ -41,8 +41,8 @@
   "settings.description": "Controlla l'indicatore di velocità in tempo reale e la cronologia oraria.",
   "settings.inline.title": "tok/s in tempo reale nella chat",
   "settings.inline.description": "Mostra la riga di velocità in streaming sotto il turno attivo dell'assistente",
-  "settings.pill.title": "Pillola del compositore",
-  "settings.pill.description": "Mostra il riepilogo compatto della velocità sopra il campo di testo",
+  "settings.pill.title": "Pillole del compositore",
+  "settings.pill.description": "Mostra le pillole di velocità complessiva e dei subagenti sopra il campo di testo",
   "settings.window.title": "Finestra cronologia",
   "settings.window.description": "Ore mostrate nel grafico e nella tabella del pannello Velocità",
   "settings.window.hours": "{{count}} h",
@@ -66,5 +66,10 @@
   "settings.subagents.description": "Include i subagenti discendenti nella velocità in tempo reale e nella cronologia; se disattivato, l'attività dei subagenti viene ignorata",
   "panel.otherModels": "Altri modelli",
   "subagentPill.label.one": "1 subagente · {{value}}",
-  "subagentPill.label.other": "{{count}} subagenti · {{value}}"
+  "subagentPill.label.other": "{{count}} subagenti · {{value}}",
+  "settings.live.title": "Finestra in tempo reale",
+  "settings.live.description": "Secondi nella finestra scorrevole per la stima della velocità in tempo reale",
+  "settings.live.seconds": "{{count}} s",
+  "panel.config": "Impostazioni del pannello",
+  "panel.configHint": "Salvato automaticamente"
 }

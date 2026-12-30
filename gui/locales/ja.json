@@ -42,7 +42,7 @@
   "settings.inline.title": "チャットにライブ tok/s",
   "settings.inline.description": "アクティブなアシスタントターンの下にストリーミング速度を表示",
   "settings.pill.title": "コンポーザーピル",
-  "settings.pill.description": "入力欄の上にコンパクトな速度概要を表示",
+  "settings.pill.description": "入力欄の上に全体とサブエージェントの速度ピルを表示",
   "settings.window.title": "履歴の範囲",
   "settings.window.description": "速度パネルのグラフと表に表示する時間数",
   "settings.window.hours": "{{count}}時間",
@@ -62,5 +62,10 @@
   "settings.subagents.title": "サブエージェントを含める",
   "settings.subagents.description": "ライブ速度と履歴に配下のサブエージェントを含めます。オフにするとサブエージェントの活動は無視されます",
   "panel.otherModels": "その他のモデル",
-  "subagentPill.label.other": "{{count}} サブエージェント · {{value}}"
+  "subagentPill.label.other": "{{count}} サブエージェント · {{value}}",
+  "settings.live.title": "ライブウィンドウ",
+  "settings.live.description": "ライブ速度推定の移動ウィンドウの秒数",
+  "settings.live.seconds": "{{count}}秒",
+  "panel.config": "パネル設定",
+  "panel.configHint": "自動保存"
 }

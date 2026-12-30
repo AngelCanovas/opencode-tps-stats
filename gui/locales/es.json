@@ -41,8 +41,8 @@
   "settings.description": "Controla el indicador de velocidad en vivo y el historial de rendimiento por hora.",
   "settings.inline.title": "tok/s en vivo en el chat",
   "settings.inline.description": "Muestra la línea de velocidad en streaming bajo el turno activo del asistente",
-  "settings.pill.title": "Píldora del compositor",
-  "settings.pill.description": "Muestra el resumen compacto de velocidad sobre el campo de texto",
+  "settings.pill.title": "Píldoras del compositor",
+  "settings.pill.description": "Muestra las píldoras de velocidad general y de subagentes sobre el campo de texto",
   "settings.window.title": "Ventana del historial",
   "settings.window.description": "Horas que se muestran en el gráfico y la tabla del panel Velocidad",
   "settings.window.hours": "{{count}} h",
@@ -66,5 +66,10 @@
   "settings.subagents.description": "Incluye los subagentes descendientes en la velocidad en vivo y el historial; si se desactiva, se ignora su actividad",
   "panel.otherModels": "Otros modelos",
   "subagentPill.label.one": "1 subagente · {{value}}",
-  "subagentPill.label.other": "{{count}} subagentes · {{value}}"
+  "subagentPill.label.other": "{{count}} subagentes · {{value}}",
+  "settings.live.title": "Ventana en vivo",
+  "settings.live.description": "Segundos de la ventana deslizante para la estimación de velocidad en vivo",
+  "settings.live.seconds": "{{count}} s",
+  "panel.config": "Ajustes del panel",
+  "panel.configHint": "Se guarda automáticamente"
 }

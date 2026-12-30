@@ -42,7 +42,7 @@
   "settings.inline.title": "聊天内实时 tok/s",
   "settings.inline.description": "在当前助手回合下方显示流式速度",
   "settings.pill.title": "输入框胶囊",
-  "settings.pill.description": "在输入框上方显示简洁的速度摘要",
+  "settings.pill.description": "在输入框上方显示总体和子代理速度胶囊",
   "settings.window.title": "历史时间范围",
   "settings.window.description": "速度面板图表和表格中显示的小时数",
   "settings.window.hours": "{{count}} 小时",
@@ -62,5 +62,10 @@
   "settings.subagents.title": "包含子代理",
   "settings.subagents.description": "在实时速度和历史中包含下级子代理；关闭后忽略子代理活动",
   "panel.otherModels": "其他模型",
-  "subagentPill.label.other": "{{count}} 个子代理 · {{value}}"
+  "subagentPill.label.other": "{{count}} 个子代理 · {{value}}",
+  "settings.live.title": "实时窗口",
+  "settings.live.description": "实时速度估算的滑动窗口秒数",
+  "settings.live.seconds": "{{count}} 秒",
+  "panel.config": "面板设置",
+  "panel.configHint": "自动保存"
 }

@@ -22,9 +22,32 @@ The interface follows the app's own design language: semantic tokens, native com
 - **Hourly history across sessions and servers** — per-step samples persist in OpenCode's global plugin store (up to 2,000 recent steps), surviving restarts, new sessions and server switches. Duplicate events from multiple windows are deduplicated.
 - **Subagents included by default** — a dedicated composer pill shows the speed of active subagents: instantaneous `tok/s` (sliding two-second estimate) with one subagent, token-weighted average with several, and a detail list with one speed line per subagent when clicked. The inline line, main pill and history also include descendant subagents; the **Include subagents** setting turns this off for live aggregation and history.
 - **Keyboard and commands** — `Ctrl+Alt+S` (`⌘⌥S` on macOS) toggles the panel, `/speed` toggles it from the prompt and **Toggle Speed panel** is in the command palette.
-- **Settings page** — **Settings → TPS History** controls the inline line, the composer pill, subagent inclusion, the history window and history clearing.
+- **Configuration everywhere** — the **Panel settings** section inside the Speed panel and **Settings → TPS History** both edit the inline line, composer pills, **Include subagents**, the **Live window** (1 / 2 / 3 s rolling estimate, default 2 s), the **History window** (6 / 12 / 24 / 48 h) and **Clear history**; changes save immediately.
+- **Live window** — the rolling estimate window is configurable (1, 2 or 3 seconds; default 2 s), so you can trade responsiveness for stability.
 - **9 interface languages** — English, Spanish, French, German, Italian, Dutch, Japanese, Simplified Chinese and Traditional Chinese, following the app's locale and number formatting.
 - **Zero dependencies, zero network** — two runtime files plus locale catalogs. No API keys, no telemetry, no extra model requests.
+
+## Screenshots and demo
+
+### Live token speed in the chat
+
+![Live token speed under the active assistant turn and in the composer pill](assets/chat-live.png)
+
+![Live token speed updating while the model streams](assets/live-chat.gif)
+
+### Speed panel and in-panel settings
+
+![Speed panel with panel settings, recorded history, per-model breakdown and hourly chart](assets/speed-panel.png)
+
+![Opening the Speed panel with the keyboard shortcut and changing its window controls](assets/speed-panel.gif)
+
+### Subagents
+
+![Subagent composer pill and per-subagent detail popover](assets/subagent-pills.png)
+
+![Clicking the subagent pill to show each subagent's speed](assets/subagents.gif)
+
+Screenshots and GIFs are rendered by OpenCode Desktop itself with the plugin loaded. The panel and subagent captures seed demo history/subagent data in a temporary copy to show populated states; see [assets/README.md](assets/README.md) for capture details and data notes.
 
 ## Requirements
 
@@ -74,7 +97,7 @@ For a manual install, delete `~/.config/opencode/plugins/opencode-tps-history`. 
 ### Live estimate (while streaming)
 
 - Counts characters from `session.text.delta` and `session.reasoning.delta` and divides by `4` characters per token.
-- The instantaneous rate uses a sliding two-second window (the first two seconds use the time since the first token, or the first delta if the token event is missed), so slowdowns and speedups show up within seconds instead of being averaged over the whole step.
+- The instantaneous rate uses a sliding window selected by **Live window** (1, 2 or 3 seconds; default 2 s). The first window uses the time since the first token, or the first delta if the token event is missed, so slowdowns and speedups show up within seconds instead of being averaged over the whole step.
 - With the default **Include subagents** setting, active descendants of the routed session are summed into the inline line/main pill live speed and the active subagent count is added to the inline line. The dedicated subagent pill shows one subagent's instantaneous estimate, or the token-weighted average of all active subagents (`Σ speed × estimated tokens / Σ estimated tokens`), with one row per subagent in its detail list.
 - Delta-driven redraws are coalesced across sessions to at most 10 per second; lifecycle events (start, stream end, expiry, settings) redraw immediately. A live value goes stale after 4 seconds without activity, and the expiry timer is re-armed by the first token and every delta.
 - Always prefixed with `~` and described as an estimate in tooltips — it is not a model-specific tokenizer, and hidden reasoning or tool arguments cannot be estimated from visible text.
@@ -147,7 +170,7 @@ The test suite mocks the OpenCode GUI plugin host (`@opencode/plugin`, `@opencod
 - weighted hourly/model aggregates, last-hour filters, peak threshold, 2,000-entry cap with oldest trimming and the six-model **Other** row;
 - duplicate delivery across two windows sharing real stores, server isolation, wildcard-subscription fallback (including existing remote descendants without `session.created`), active-server memo invalidation, tracker eviction with a valid evicted step and stored-data sanitization;
 - subagent live aggregation, subagent pill (single instantaneous, multiple weighted average, per-subagent rows), family discovery, large-family streaming priority and the **Include subagents** setting;
-- settings page changes, destructive confirmation for history clearing, corrupt stores, malformed events, DST hour disambiguation, 48-hour date labels and fractional-offset time zones;
+- settings page and in-panel settings controls (inline, pills, subagents, live window, history window), destructive confirmation for history clearing, corrupt stores, malformed events, DST hour disambiguation, 48-hour date labels and fractional-offset time zones;
 - contribution withdrawal and timer disposal.
 
 Try a local copy in the real app:
@@ -166,7 +189,14 @@ gui/
   locales/           # en, es, fr, de, it, nl, ja, zh, zht
 test/
   plugin.test.js
+assets/
+  chat-live.png / live-chat.gif
+  speed-panel.png / speed-panel.gif
+  subagent-pills.png / subagents.gif
+  README.md
 .github/workflows/ci.yml
+AGENTS.md
+CONTRIBUTING.md
 SECURITY.md
 CHANGELOG.md
 ```

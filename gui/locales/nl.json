@@ -41,8 +41,8 @@
   "settings.description": "Beheer de live snelheidsindicator en de uurlijkse doorvoergeschiedenis.",
   "settings.inline.title": "Live tok/s in chat",
   "settings.inline.description": "Toont de streamingssnelheid onder het actieve antwoord van de assistent",
-  "settings.pill.title": "Composer-pil",
-  "settings.pill.description": "Toont de compacte snelheidssamenvatting boven het invoerveld",
+  "settings.pill.title": "Composer-pillen",
+  "settings.pill.description": "Toont de totale en subagent-snelheidspillen boven het invoerveld",
   "settings.window.title": "Geschiedenisvenster",
   "settings.window.description": "Uren die worden getoond in de grafiek en tabel van het Snelheid-paneel",
   "settings.window.hours": "{{count}} u",
@@ -66,5 +66,10 @@
   "settings.subagents.description": "Neemt onderliggende subagenten mee in live snelheid en geschiedenis; uitgeschakeld wordt subagentactiviteit genegeerd",
   "panel.otherModels": "Andere modellen",
   "subagentPill.label.one": "1 subagent · {{value}}",
-  "subagentPill.label.other": "{{count}} subagenten · {{value}}"
+  "subagentPill.label.other": "{{count}} subagenten · {{value}}",
+  "settings.live.title": "Live venster",
+  "settings.live.description": "Seconden in het rollende venster voor de live snelheidsschatting",
+  "settings.live.seconds": "{{count}} s",
+  "panel.config": "Paneelinstellingen",
+  "panel.configHint": "Automatisch opgeslagen"
 }
