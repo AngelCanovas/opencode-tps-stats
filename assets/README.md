@@ -4,11 +4,11 @@ All images and GIFs here are rendered by the real **OpenCode Desktop** applicati
 
 | File | Shows | Data notes |
 | --- | --- | --- |
-| `chat-live.gif` | Default prompt (no inline chat line) updating live tok/s with the colored Go quota left of it, alongside dynamic fixture messages and the composer during generation | Real streaming fixture with demo quota values (68% 5h, 82% 7d warning, 50% 30d normal) injected in a temporary copy |
+| `chat-live.gif` | Default prompt (no inline chat line) updating live tok/s first next to the model selector followed by compact colored Go quota, alongside dynamic fixture messages and the composer during generation | Real streaming fixture with demo quota values (68% 5h, 82% 7d warning, 50% 30d normal) injected in a temporary copy |
 | `pill-detail.png` | Optional speed pill capsule and its detail popover: prompt-style colored quota with faint `·` separators, last-hour average, wrapped full model name, peak step and **Open stats** action | Demo history sample seeded in a temporary copy with a long model name and demo quota (68% 5h, 82% 7d warning, 50% 30d normal) |
 | `inline-chat.gif` | Optional inline live tok/s (with colored quota on its left) updating on the line below **Thinking** | Streaming fixture with inline enabled and demo quota values in a temporary copy |
 | `speed-panel.png` | Global Token stats panel: top interval selector, chart, compaction count, interval/compaction icon rows, hover headers and panel settings (900 px wide) | Synthetic 48-hour steps and demo compaction totals seeded in a temporary copy |
-| `subagents.gif` | Optional subagent pill and its detail popover showing per-subagent speeds | Subagent sessions seeded in a temporary plugin copy |
+| `subagents.gif` | Optional speed pill and subagent pill with the detail popover showing per-subagent context progress rings, compact `used/limit` values and speeds | Synthetic active subagents (`Researcher` 48k/200k, `Reviewer` 126k/200k) seeded in a temporary plugin copy; subagent pill visible independently of live speed |
 
 The chat, pill and inline captures inject demo OpenCode Go quota percentages in memory and synthetic history/long-model or subagent fixtures where needed; no credentials, provider keys or private conversations are shown. Pill captures use the optional fixed-pill layout.
 

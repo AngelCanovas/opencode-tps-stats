@@ -515,15 +515,24 @@ module.exports = plugin.defineWindow((ctx) => {
       const formatted = speed == null ? "" : rate(speed);
       const value = current == null ? formatted : I18n.T("inline.estimate", { value: formatted });
       const label = [
-        quota.text && I18n.T("toolbar.used", { quota: quota.text }),
         value && I18n.T(current == null ? "toolbar.average" : "pill.liveTitle", { value: formatted }),
+        quota.text && I18n.T("toolbar.used", { quota: quota.text }),
       ].filter(Boolean).join(" · ");
+      const tightQuota = [];
+      quota.parts.forEach((part, index) => {
+        if (index > 0) tightQuota.push(ui.text("·", { ...SUB, color: "text-faint", noWrap: true, shrink: false }));
+        tightQuota.push(quotaText(part, { ...SUB, color: "text-weaker", shrink: false }));
+      });
       return ui.row({
         role: "button", label, help: label, cursor: "pointer", radius: 4, px: 4, py: 2, gap: 8, align: "center",
         hover: "surface-hover", onPress: view.Handler(() => Layout.OpenPanel("main")),
       }, [
-        ...quotaNodes(quota.parts, { ...SUB, color: "text-weaker" }, { ...SUB, color: "text-faint" }),
-        value && ui.text(value, { ...SUB, tabular: true, noWrap: true }),
+        value && ui.row({
+          key: "tps-toolbar-speed", w: 76, shrink: false, align: "center", justify: "start",
+        }, [ui.text(value, { ...SUB, tabular: true, noWrap: true })]),
+        quota.parts.length > 0 && ui.row({
+          key: "tps-toolbar-quota", gap: 3, align: "center", shrink: false,
+        }, tightQuota),
       ].filter(Boolean));
     });
   }
@@ -1353,7 +1362,7 @@ module.exports = plugin.defineWindow((ctx) => {
     changed.Version();
     settings.Version();
     const cur = getSettings();
-    if (!cur.pill || !cur.subagents) return null;
+    if (!cur.subagents || cur.pill) return null;
     const sid = props && props.sessionId;
     if (!isId(sid)) return null;
     const data = subagentStates(sid);
@@ -1365,14 +1374,13 @@ module.exports = plugin.defineWindow((ctx) => {
     };
   }
 
-  function subagentPillMenu(view, props) {
-    const sid = props && props.sessionId;
+  function subagentMenuBody(view, sid) {
     return view.Memo(
       "tps-history-subagent-menu",
       `${activeServerKey()}:${sid}:${changed.Version()}:${settings.Version()}:${I18n.Locale().id}`,
       () => {
         const data = sid ? subagentStates(sid) : null;
-        if (!data) return ui.text(I18n.T("value.none"), { ...LINE, color: "text-weaker" });
+        if (!data) return ui.col({ w: "full", p: 4 }, [ui.text(I18n.T("value.none"), { ...LINE, color: "text-weaker" })]);
         const seen = new Map();
         const items = [];
         for (const s of data.states) {
@@ -1381,16 +1389,72 @@ module.exports = plugin.defineWindow((ctx) => {
           seen.set(label, count);
           if (count > 1) label = `${label} (${s.sessionID.slice(-4)})`;
           if (items.length) items.push(ui.box({ w: "full", h: 0.5, fill: "border-weak" }));
-          items.push(ui.row({ w: "full", gap: 10, px: 8, py: 7, align: "center" }, [
+          const context = contextUsage(s.sessionID, s.serverKey);
+          const row = [
             ui.text(label, { ...LINE, grow: 1, shrink: true, minW: 0, wrap: true }),
-            ui.text(I18n.T("pill.liveLabel", { value: rate(s.lastTps) }), {
-              ...LINE, color: "text-muted", tabular: true, noWrap: true, shrink: false,
-            }),
-          ]));
+          ];
+          if (context) {
+            row.push(ui.row({
+              key: `tps-subagent-context-${s.sessionID}`,
+              align: "center", gap: 4, shrink: false,
+              help: I18n.T("panel.contextUsed", {
+                percent: I18n.Number(context.pct),
+                used: I18n.Number(context.used),
+                limit: I18n.Number(context.limit),
+              }),
+            }, [
+              ui.progressCircle({
+                appearance: "indicator", size: 14, strokeWidth: 2,
+                percentage: Math.max(0, Math.min(100, context.pct)), overlay: "surface-press",
+              }),
+              ui.text(`${compactTokens(context.used)}/${compactTokens(context.limit)}`, {
+                ...MICRO, tabular: true, color: "text-weaker", noWrap: true, shrink: false,
+              }),
+            ]));
+          }
+          row.push(ui.text(I18n.T("pill.liveLabel", { value: rate(s.lastTps) }), {
+            ...LINE, color: "text-muted", tabular: true, noWrap: true, shrink: false,
+          }));
+          items.push(ui.row({ w: "full", gap: 10, px: 8, py: 7, align: "center" }, row));
         }
         return ui.col({ w: "full", p: 4 }, items);
       },
     );
+  }
+
+  function subagentPillMenu(view, props) {
+    return subagentMenuBody(view, props && props.sessionId);
+  }
+
+  function subagentPopover(view, props) {
+    return ui.col({
+      w: 320, radius: 10, fill: "surface-1", border: "border-weak", borderWidth: 0.5, shadow: "floating",
+    }, [subagentMenuBody(view, props && props.data && props.data.sessionId)]);
+  }
+
+  function customSubagentCapsule(view, sid) {
+    const cur = getSettings();
+    if (!cur.subagents || !isId(sid)) return null;
+    const data = subagentStates(sid);
+    if (!data) return null;
+    const label = I18n.T("subagentPill.label", {
+      count: data.states.length,
+      value: I18n.T("pill.liveLabel", { value: pillRate(data.weighted) }),
+    });
+    const title = I18n.T("pill.subagents");
+    return ui.row({
+      key: "tps-subagent-capsule", h: 32, px: 12, gap: 6, align: "center", radius: 16,
+      fill: "surface-1", border: "border-weak", borderWidth: 1,
+      hover: "surface-hover", hoverTransition: "instant", cursor: "pointer",
+      role: "button", label: title, help: title, shrink: true,
+      onPress: view.Handler(() => Popover.Toggle({
+        id: "subagent-details", anchorKey: "tps-subagent-capsule", triggerKey: "tps-subagent-capsule",
+        side: "top", align: "start", gap: 8, data: { sessionId: sid || "" },
+      })),
+    }, [
+      ui.icon("branch-out", { size: 14, color: "text-muted" }),
+      ui.text(label, { ...SUB, color: "text-base", noWrap: true, shrink: false }),
+    ]);
   }
 
   function pillBlock(label, value, detail) {
@@ -1455,42 +1519,51 @@ module.exports = plugin.defineWindow((ctx) => {
     settings.Version();
     const curSettings = getSettings();
     if (!curSettings.pill) return null;
+    const slot = (child) => ui.box({ key: "tps-pill-slot", w: "full", h: 0 }, child ? [child] : []);
     const sid = props && props.sessionId;
     const summary = liveSummary(sid);
     const { recent } = totals();
     const cur = summary.current;
     const value = cur != null ? cur : recent.avg;
     const quota = quotaFor(activeServerKey());
-    if (value == null && !quota.text) return null;
-    const speedLabel = value == null ? "" : I18n.T("pill.liveLabel", { value: pillRate(value) });
-    const speedTitle = value == null ? ""
-      : cur != null ? I18n.T("pill.liveTitle", { value: rate(cur) }) : I18n.T("pill.avgTitle", { value: rate(recent.avg) });
-    const title = [speedTitle, quota.text].filter(Boolean).join(" · ");
-    const children = [];
-    if (speedLabel) {
-      children.push(ui.text(speedLabel, {
-        ...SUB, color: "text-base", tabular: true, noWrap: true, shrink: false,
-      }));
+    const capsules = [];
+    if (value != null || quota.text) {
+      const speedLabel = value == null ? "" : I18n.T("pill.liveLabel", { value: pillRate(value) });
+      const speedTitle = value == null ? ""
+        : cur != null ? I18n.T("pill.liveTitle", { value: rate(cur) }) : I18n.T("pill.avgTitle", { value: rate(recent.avg) });
+      const title = [speedTitle, quota.text].filter(Boolean).join(" · ");
+      const children = [];
+      if (speedLabel) {
+        children.push(ui.text(speedLabel, {
+          ...SUB, color: "text-base", tabular: true, noWrap: true, shrink: false,
+        }));
+      }
+      if (quota.parts.length) {
+        const parts = quotaNodes(
+          quota.parts,
+          { ...SUB, color: "text-weaker" },
+          { ...SUB, color: "text-faint", noWrap: true },
+        );
+        children.push(ui.row({ gap: 0, align: "center", shrink: false }, parts));
+      }
+      capsules.push(ui.row({
+        key: "tps-pill-capsule", h: 32, px: 12, gap: 10, align: "center", radius: 16,
+        fill: "surface-1", border: "border-weak", borderWidth: 1,
+        hover: "surface-hover", hoverTransition: "instant", cursor: "pointer",
+        role: "button", label: title, help: title, shrink: true,
+        onPress: view.Handler(() => Popover.Toggle({
+          id: "pill-details", anchorKey: "tps-pill-capsule", triggerKey: "tps-pill-capsule",
+          side: "top", align: "start", gap: 8, data: { sessionId: sid || "" },
+        })),
+      }, children));
     }
-    if (quota.parts.length) {
-      const parts = quotaNodes(
-        quota.parts,
-        { ...SUB, color: "text-weaker" },
-        { ...SUB, color: "text-faint", noWrap: true },
-      );
-      children.push(ui.row({ gap: 0, align: "center", shrink: false }, parts));
-    }
-    const capsule = ui.row({
-      key: "tps-pill-capsule", h: 32, px: 12, gap: 10, align: "center", radius: 16,
-      fill: "surface-1", border: "border-weak", borderWidth: 1,
-      hover: "surface-hover", hoverTransition: "instant", cursor: "pointer",
-      role: "button", label: title, help: title, shrink: true,
-      onPress: view.Handler(() => Popover.Toggle({
-        id: "pill-details", anchorKey: "tps-pill-capsule", triggerKey: "tps-pill-capsule",
-        side: "top", align: "start", gap: 8, data: { sessionId: sid || "" },
-      })),
-    }, children);
-    return ui.row({ w: "full", align: "center", justify: "start" }, [capsule]);
+    const subagent = customSubagentCapsule(view, sid);
+    if (subagent) capsules.push(subagent);
+    if (!capsules.length) return slot(null);
+    return slot(ui.row({
+      key: "tps-pill-row", gap: 8, align: "center", justify: "start", shrink: true,
+      pin: { left: 0, bottom: 2 },
+    }, capsules));
   }
 
   function disclosure(view, id, hint, render) {
@@ -2083,6 +2156,11 @@ module.exports = plugin.defineWindow((ctx) => {
       id: "pill-details",
       title: I18n.T("panel.title"),
       render: (view, props) => pillMenu(view, { sessionId: props && props.data && props.data.sessionId }),
+    }));
+    registrations.push(ctx.AddPopover({
+      id: "subagent-details",
+      title: I18n.T("pill.subagents"),
+      render: (view, props) => subagentPopover(view, props),
     }));
     registrations.push(ctx.AddSlot({
       id: "speed-capsule",

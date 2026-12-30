@@ -1,6 +1,6 @@
 {
   "name": "opencode-tps-stats",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "description": "OpenCode Desktop plugin with prompt and chat tok/s, OpenCode Go quota, fixed pills, compaction stats and a multi-interval interactive speed chart.",
   "license": "MIT",
   "author": "Angel C. (https://github.com/AngelCanovas)",

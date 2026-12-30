@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.4.3] — 2026-12-30
+
+### Changed
+
+- **Prompt toolbar order and stability:** the tok/s indicator is back at the start of the composer toolbar next to the selected model, followed by the subscription quota indicator. The speed slot has a fixed width so changing values no longer shift quota, and quota spacing around `·` is tighter.
+- **No timeline jump with live speed:** the speed capsule is pinned out of flow in a zero-height slot, so when live tok/s appears during "Thinking" the composer dock no longer grows and the timeline no longer scrolls up.
+- **Subagent context usage:** each active subagent row in the subagent pill popover now shows a context progress ring followed by the compact `used/limit` value (e.g. `723k/1M`), from the subagent session's last-step usage and model context limit; hidden when either is unavailable.
+- **Subagent pill visibility and layout:** the subagent pill now appears whenever **Include subagents** is enabled and subagents are active, even when the fixed speed pill is off; in fixed-pill mode it renders beside the speed capsule in the same pinned row with its own context-aware popover, avoiding overlap.
+- **Captures refreshed:** updated `assets/chat-live.gif` (tok/s first, compact quota) and `assets/subagents.gif` (speed and subagent capsules with context rings and compact context values).
+
 ## [1.4.2] — 2026-12-30
 
 ### Changed
