@@ -20,8 +20,8 @@ Do not open a public issue for security problems. You can expect an acknowledgem
 
 This plugin runs inside OpenCode Desktop:
 
-- no direct provider requests, telemetry, credentials or external dependencies;
-- when Go is selected, the host reads `/api/experimental/usage/limits` from the connected OpenCode server for the current directory. The plugin displays only valid, unexpired percentages, derives warning colors/pulse in memory and persists neither the response nor the state;
+- no telemetry, and no third-party or provider requests except the OpenCode Go usage check below; no external dependencies;
+- when Go is selected, the host reads `/api/experimental/usage/limits` from the connected OpenCode server for the current directory. If that returns no Go meters (API-key Go installs), the plugin reads the local provider key from `/api/provider/opencode-go` in memory only and calls `https://opencode.ai/zen/go/v1/usage` via the host HTTP service with a 10s timeout. The key and response are never persisted or logged; only valid, unexpired percentages and in-memory warning colors/pulse are kept;
 - no privileged capabilities declared in `gui/plugin.toml`;
 - no dynamic code evaluation, HTML injection or custom CSS;
 - all event payloads and persisted samples are validated, reconstructed from expected fields and bounded before use;

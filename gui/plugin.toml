@@ -1,6 +1,6 @@
 id = "tps-history"
-name = "TPS History"
-version = "1.4.0"
+name = "TPS Stats"
+version = "1.4.1"
 contract = "1.22"
 entry = "init.js"
 description = "Prompt and chat tok/s, Go quota and a multi-interval interactive throughput chart for OpenCode Desktop"
@@ -15,4 +15,8 @@ scope = "global"
 
 [[stores]]
 name = "averages"
+scope = "global"
+
+[[stores]]
+name = "compactions"
 scope = "global"

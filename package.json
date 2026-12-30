@@ -1,16 +1,16 @@
 {
-  "name": "opencode-tps-history",
-  "version": "1.4.0",
-  "description": "OpenCode Desktop plugin with prompt and in-chat tok/s, OpenCode Go quota, optional fixed pills and an interactive multi-interval speed chart.",
+  "name": "opencode-tps-stats",
+  "version": "1.4.1",
+  "description": "OpenCode Desktop plugin with prompt and chat tok/s, OpenCode Go quota, fixed pills, compaction stats and a multi-interval interactive speed chart.",
   "license": "MIT",
   "author": "Angel C. (https://github.com/AngelCanovas)",
-  "homepage": "https://github.com/AngelCanovas/opencode-tps-history#readme",
+  "homepage": "https://github.com/AngelCanovas/opencode-tps-stats#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AngelCanovas/opencode-tps-history.git"
+    "url": "git+https://github.com/AngelCanovas/opencode-tps-stats.git"
   },
   "bugs": {
-    "url": "https://github.com/AngelCanovas/opencode-tps-history/issues"
+    "url": "https://github.com/AngelCanovas/opencode-tps-stats/issues"
   },
   "keywords": [
     "opencode",

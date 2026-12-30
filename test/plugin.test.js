@@ -173,6 +173,7 @@ function createHarness(shared = {}) {
   const panels = [];
   const commands = [];
   const settingsPages = [];
+  const menuItems = [];
   const withdrawing = [];
   const disposing = createSignal();
   const i18n = shared.i18n || createI18n();
@@ -240,6 +241,13 @@ function createHarness(shared = {}) {
           Memory: (key, fallback) => store(memories, key, fallback),
         };
       }
+      if (name === "Http") {
+        return {
+          FetchAsync: (request) => typeof shared.fetchAsync === "function"
+            ? shared.fetchAsync(request)
+            : Promise.reject(new Error("no Http mock")),
+        };
+      }
       if (name === "Layout") {
         return {
           OpenPanel: (id) => opened.push(id),
@@ -269,6 +277,7 @@ function createHarness(shared = {}) {
     AddPanel: (spec) => contribution(panels, spec),
     AddCommand: (spec) => contribution(commands, spec),
     AddSettingsPage: (spec) => contribution(settingsPages, spec),
+    AddMenuItem: (spec) => contribution(menuItems, spec),
     Disposing: disposing,
   };
 
@@ -296,6 +305,7 @@ function createHarness(shared = {}) {
     panels,
     commands,
     settingsPages,
+    menuItems,
     opened,
     toggled,
     signals,
@@ -446,6 +456,7 @@ test("metadata, manifest and locale catalogs are consistent", () => {
   assert.match(toml, /^contract = "1\.22"$/m);
   assert.match(toml, /name = "samples"/);
   assert.match(toml, /name = "settings"/);
+  assert.match(toml, /name = "compactions"/);
 
   const en = catalogs.en;
   const used = [...fs.readFileSync(path.join(ROOT, "gui", "init.js"), "utf8")
@@ -477,9 +488,16 @@ test("registers slot, pill, panel, command, settings page and keyboard shortcut"
   assert.ok(h.pills.every((pill) => typeof pill.renderMenu === "function"));
   assert.equal(h.panels.length, 1);
   assert.equal(h.panels[0].id, "main");
-  assert.equal(h.panels[0].title, "Speed");
-  assert.equal(h.panels[0].launcher, true);
-  assert.deepEqual(h.panels[0].mobile, { title: "Speed", order: 60, kind: "menu", icon: "clock" });
+  assert.equal(h.panels[0].title, "Token stats");
+  assert.equal(h.panels[0].launcher, false);
+  assert.deepEqual(h.panels[0].mobile, { title: "Token stats", order: 60, kind: "menu", icon: "clock" });
+  assert.equal(h.menuItems.length, 1);
+  assert.equal(h.menuItems[0].menu, "session.panel");
+  assert.equal(h.menuItems[0].id, "panel-launcher");
+  assert.equal(h.menuItems[0].title, "Token stats");
+  assert.equal(h.menuItems[0].keybind, "tps-history.toggle");
+  assert.deepEqual(h.menuItems[0].run(), undefined);
+  assert.deepEqual(h.opened, ["main"]);
   assert.equal(h.commands.length, 1);
   const command = h.commands[0];
   assert.equal(command.id, "toggle");
@@ -502,9 +520,9 @@ test("re-registers localized titles and formats numbers per locale", (t) => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
   const h = classic(createHarness());
   h.i18n.setLocale("es");
-  assert.equal(h.panels[0].title, "Velocidad");
-  assert.equal(h.commands[0].title, "Mostrar u ocultar el panel Velocidad");
-  assert.equal(h.settingsPages[0].title, "TPS History");
+  assert.equal(h.panels[0].title, "Estadísticas");
+  assert.equal(h.commands[0].title, "Mostrar u ocultar el panel Estadísticas");
+  assert.equal(h.settingsPages[0].title, "TPS Stats");
 
   startStep(h);
   t.mock.timers.tick(1000);
@@ -516,7 +534,7 @@ test("re-registers localized titles and formats numbers per locale", (t) => {
   assert.match(inline.props.help, /Estimado/);
 
   h.i18n.setLocale("ja");
-  assert.equal(h.panels[0].title, "速度");
+  assert.equal(h.panels[0].title, "統計");
   const jp = h.slots[0].render(h.view, { sessionId: "ses_1", messageId: "msg_1", completed: false });
   assert.deepEqual(collectText(jp), ["~4.5 tok/s"]);
   h.dispose();
@@ -579,7 +597,7 @@ test("shows a live estimate, throttles redraws, expires when stale and falls bac
   assert.equal(livePill.rows, undefined);
   const liveMenu = menuText(h, 0, "ses_1");
   assert.match(liveMenu, /openai\/gpt-6\.3-astra/);
-  const openRow = findNodes(menuTree(h, 0, "ses_1"), (node) => node.type === "row" && node.props.label === "Open Speed")[0];
+  const openRow = findNodes(menuTree(h, 0, "ses_1"), (node) => node.type === "row" && node.props.label === "Open stats")[0];
   assert.ok(openRow);
   openRow.props.onPress();
   assert.deepEqual(h.opened, ["main"]);
@@ -940,16 +958,16 @@ test("configures display, quota, interval and windows directly from the Speed pa
   assert.equal(settings.Get().liveSeconds, 3);
   assert.equal(findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-chart").length, 0);
   const topInterval = findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-interval")[0];
-  const bottomInterval = findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-interval-bottom")[0];
   assert.equal(topInterval.props.value, "3600");
-  assert.equal(bottomInterval.props.value, "3600");
+  assert.equal(findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-interval-bottom").length, 0);
   topInterval.props.onChange({ value: "60" });
   assert.equal(settings.Get().interval, 60);
   tree = panel();
-  assert.equal(findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-interval-bottom")[0].props.value, "60");
-  findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-interval-bottom")[0].props.onChange({ value: "86400" });
+  assert.equal(findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-interval")[0].props.value, "60");
+  assert.equal(findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-interval-bottom").length, 0);
+  findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-interval")[0].props.onChange({ value: "86400" });
   assert.equal(settings.Get().interval, 86400);
-  findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-interval-bottom")[0].props.onChange({ value: "99" });
+  findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-interval")[0].props.onChange({ value: "99" });
   assert.equal(settings.Get().interval, 86400);
 
   tree = panel();
@@ -1400,7 +1418,7 @@ test("withdraws every contribution and stops timers on dispose", (t) => {
   assert.equal(h.panels.length, 0);
   assert.equal(h.commands.length, 0);
   assert.equal(h.settingsPages.length, 0);
-  assert.deepEqual(new Set(h.withdrawing), new Set(["live-tps", "session-average", "interval", "speed", "subagents", "main", "toggle", "settings"]));
+  assert.deepEqual(new Set(h.withdrawing), new Set(["live-tps", "session-average", "interval", "speed", "subagents", "main", "toggle", "panel-launcher", "settings"]));
   t.mock.timers.tick(2 * HOUR);
   assert.equal(h.subs.length, 0);
 });
@@ -1541,7 +1559,7 @@ test("pill menu shows the full model and last-hour average on wrapped lines", (t
   const hourValue = texts.find((node) => String(node.children[0]).includes("50 tok/s"));
   assert.ok(hourValue);
   assert.equal(hourValue.props.wrap, true);
-  const open = findNodes(tree, (node) => node.type === "row" && node.props.label === "Open Speed")[0];
+  const open = findNodes(tree, (node) => node.type === "row" && node.props.label === "Open stats")[0];
   open.props.onPress();
   assert.deepEqual(h.opened, ["main"]);
   h.dispose();
@@ -1755,23 +1773,31 @@ test("chart interval, weighted summary, hover and volume use the selected bucket
   h.dispose();
 });
 
-test("folding all secondary sections persists without hiding the chart or its controls", () => {
+test("folding all secondary sections uses hover headers and persists without hiding controls", () => {
   const shared = {};
   const h = createHarness(shared);
   h.stores.get("samples").Set([{ t: Date.now(), tokens: 30, ms: 1000, model: "example" }]);
   const render = (host) => host.panels[0].render(host.view, { width: 440 });
-  const sections = (host) => findNodes(render(host), (n) => n.type === "collapsible");
-  assert.equal(sections(h).length, 4);
-  for (const section of sections(h)) section.props.onToggle({ open: false });
+  const headers = (host) => findNodes(render(host), (n) =>
+    n.type === "row" && typeof n.props.key === "string" && n.props.key.startsWith("tps-section-") && n.props.key.endsWith("-head"));
+  const list = headers(h);
+  assert.equal(list.length, 4);
+  assert.equal(list[0].props.hover, "surface-hover");
+  assert.equal(findNodes(list[0], (n) => n.type === "icon").length, 0);
+  for (const header of list) header.props.onPress();
+  assert.deepEqual(new Set(h.stores.get("settings").Get().collapsed), new Set(["history", "models", "hourly", "config"]));
   h.dispose();
   const next = createHarness(shared);
-  assert.ok(sections(next).every((n) => !n.props.open));
+  const again = headers(next);
+  assert.equal(again.length, 4);
   assert.equal(findNodes(render(next), (n) => n.type === "canvas").length, 1);
   assert.equal(findNodes(render(next), (n) => n.type === "segmented").length, 1);
   assert.equal(findNodes(render(next), (n) => n.type === "switch").length, 0);
-  sections(next)[3].props.onToggle({ open: true });
+  again[3].props.onPress();
   assert.equal(findNodes(render(next), (n) => n.type === "switch").length, 4);
-  assert.deepEqual(sections(next).map((n) => n.props.open), [false, false, false, true]);
+  assert.deepEqual(headers(next).map((n) => n.props.key), [
+    "tps-section-history-head", "tps-section-models-head", "tps-section-hourly-head", "tps-section-config-head",
+  ]);
   next.dispose();
 });
 
@@ -1823,6 +1849,7 @@ test("Go quota sits left of speed with warning/danger colors, pulse and opt-out"
   const go = {
     rolling: { percent: 40, limited: false, resetsAt: now + 60000 },
     weekly: { percent: 60, limited: false, resetsAt: now + 86400000 },
+    monthly: { percent: 50, limited: false, resetsAt: now + 2592000000 },
   };
   let reads = 0;
   const shared = {
@@ -1842,8 +1869,15 @@ test("Go quota sits left of speed with warning/danger colors, pulse and opt-out"
   assert.deepEqual(show(), ["20 tok/s"]);
   assert.equal(reads, 0);
   shared.model.providerId = "opencode-go";
-  assert.deepEqual(show(), ["40% 5h", " · ", "60% 7d", "20 tok/s"]);
-  assert.equal(nodes().find((n) => n.children[0] === "40% 5h").props.color, "text-faint");
+  assert.deepEqual(show(), ["40% 5h", " · ", "60% 7d", " · ", "50% 30d", "20 tok/s"]);
+  const quotaNormal = nodes().find((n) => n.children[0] === "40% 5h");
+  assert.equal(quotaNormal.props.color, "text-weaker");
+  assert.equal(quotaNormal.props.lineHeight, 16);
+  assert.equal(quotaNormal.props.size, 12);
+  const speedNode = nodes().find((n) => n.children[0] === "20 tok/s");
+  assert.equal(speedNode.props.lineHeight, quotaNormal.props.lineHeight);
+  assert.equal(speedNode.props.size, quotaNormal.props.size);
+  assert.equal(tree().props.align, "center");
   go.weekly.percent = 81;
   tree();
   assert.equal(nodes().find((n) => n.children[0] === "81% 7d").props.color, "status-warning");
@@ -1857,7 +1891,7 @@ test("Go quota sits left of speed with warning/danger colors, pulse and opt-out"
   t.mock.timers.tick(7 * 170);
   go.weekly.percent = 80;
   go.weekly.limited = true;
-  assert.deepEqual(show(), ["40% 5h", " · ", "80% 7d", "20 tok/s"]);
+  assert.deepEqual(show(), ["40% 5h", " · ", "80% 7d", " · ", "50% 30d", "20 tok/s"]);
   assert.equal(nodes().find((n) => n.children[0] === "80% 7d").props.color, "status-danger");
   t.mock.timers.tick(7 * 170);
   go.weekly.percent = 10;
@@ -1865,9 +1899,14 @@ test("Go quota sits left of speed with warning/danger colors, pulse and opt-out"
   go.rolling.resetsAt = Date.now() + 600000;
   go.weekly.resetsAt = Date.now() + 86400000;
   t.mock.timers.tick(60001);
-  assert.deepEqual(show(), ["40% 5h", " · ", "10% 7d", "20 tok/s"]);
+  assert.deepEqual(show(), ["40% 5h", " · ", "10% 7d", " · ", "50% 30d", "20 tok/s"]);
+  go.monthly.percent = 80;
+  tree();
+  assert.equal(nodes().find((n) => n.children[0] === "80% 30d").props.color, "status-warning");
+  t.mock.timers.tick(6 * 170);
+  go.monthly.percent = 50;
   // Quota can be switched off from settings.
-  assert.deepEqual(show(), ["40% 5h", " · ", "10% 7d", "20 tok/s"]);
+  assert.deepEqual(show(), ["40% 5h", " · ", "10% 7d", " · ", "50% 30d", "20 tok/s"]);
   h.stores.get("settings").Set({ ...h.stores.get("settings").Get(), quota: false });
   assert.deepEqual(show(), ["20 tok/s"]);
   shared.model.providerId = "anthropic";
@@ -1909,6 +1948,7 @@ test("inline mode moves quota beside live tok/s and clears the prompt", (t) => {
   const go = {
     rolling: { percent: 40, limited: false, resetsAt: T0 + 60000 },
     weekly: { percent: 82, limited: false, resetsAt: T0 + 86400000 },
+    monthly: { percent: 50, limited: false, resetsAt: T0 + 2592000000 },
   };
   let reads = 0;
   const shared = {
@@ -1925,7 +1965,7 @@ test("inline mode moves quota beside live tok/s and clears the prompt", (t) => {
   const node = h.slots[0].render(h.view, { sessionId: "ses_1", messageId: "msg_1", completed: false });
   assert.ok(reads > 0);
   assert.equal(node.type, "row");
-  assert.deepEqual(collectText(node), ["40% 5h", " · ", "82% 7d", " · ", "~4 tok/s"]);
+  assert.deepEqual(collectText(node), ["40% 5h", " · ", "82% 7d", " · ", "50% 30d", " · ", "~4 tok/s"]);
   const weekly = findNodes(node, (n) => n.type === "text" && n.children[0] === "82% 7d")[0];
   assert.equal(weekly.props.color, "status-warning");
   // Inline line clicks no longer pin; disabling quota leaves just the live line.
@@ -1942,6 +1982,7 @@ test("pill style carries quota on the left with warning tone and menu details", 
   const go = {
     rolling: { percent: 40, limited: false, resetsAt: T0 + 60000 },
     weekly: { percent: 82, limited: false, resetsAt: T0 + 86400000 },
+    monthly: { percent: 50, limited: false, resetsAt: T0 + 2592000000 },
   };
   const shared = {
     model: { providerId: "opencode-go" },
@@ -1952,13 +1993,14 @@ test("pill style carries quota on the left with warning tone and menu details", 
   settings.Set({ ...settings.Get(), inline: false, pill: true });
   finishStep(h, t, {}, 50, 1000);
   const pill = h.pills[0].show({ sessionId: "ses_1" });
-  assert.match(norm(pill.label), /^40 ?% 5h · 82 ?% 7d · ~ 50\.0 tok\/s$/);
+  assert.match(norm(pill.label), /^40 ?% 5h · 82 ?% 7d · 50 ?% 30d · ~ 50\.0 tok\/s$/);
   assert.equal(pill.tone, "warning");
   const menu = menuTree(h, 0, "ses_1");
   const menuTextValue = collectText(menu).join("\n");
   assert.match(menuTextValue, /Subscription quota/);
   assert.match(menuTextValue, /40% 5h/);
   assert.match(menuTextValue, /82% 7d/);
+  assert.match(menuTextValue, /50% 30d/);
   assert.ok(findNodes(menu, (n) => n.type === "text" && n.children[0] === "82% 7d" && n.props.color === "status-warning").length);
   // Exhausted turns red; the toggle removes quota from pill and menu.
   go.weekly.percent = 100;
@@ -1998,7 +2040,7 @@ test("model and interval rows expand provider and range details with an L connec
   assert.match(branch.props.shapes[0].d, /^M /);
   assert.equal(branch.props.shapes[0].kind, "path");
   // Expand an interval item to show its range details.
-  const intervalRow = findNodes(tree, (n) => n.type === "row" && n.props.role === "button" && /Show details/.test(n.props.label || "") && !/claude|gpt/.test(n.props.label || ""))[0];
+  const intervalRow = findNodes(tree, (n) => n.type === "row" && n.props.role === "button" && /Show details/.test(n.props.label || "") && !/claude|gpt|Compactions/.test(n.props.label || ""))[0];
   assert.ok(intervalRow);
   intervalRow.props.onPress();
   tree = render();
@@ -2034,7 +2076,9 @@ test("exposes all six chart intervals and applies each bucket size", (t) => {
     const chart = findNodes(next, (n) => n.type === "canvas" && n.props.key === "tps-history-chart")[0];
     assert.ok(chart, `missing chart for ${seconds}`);
     assert.ok(chart.props.shapes.length < 2048);
-    assert.equal(findNodes(next, (n) => n.type === "segmented" && n.props.key === "tps-history-panel-interval-bottom")[0].props.value, seconds);
+    assert.equal(findNodes(next, (n) => n.type === "segmented" && n.props.key === "tps-history-panel-interval").length, 1);
+    assert.equal(findNodes(next, (n) => n.type === "segmented" && n.props.key === "tps-history-panel-interval-bottom").length, 0);
+    assert.equal(findNodes(next, (n) => n.type === "text" && n.children[0] === "Chart interval").length, 1);
   }
   // At 1min the 50-minute-old sample falls outside the 48-bucket view; at 5min it is included.
   settings.Set({ ...settings.Get(), interval: 60 });
@@ -2046,5 +2090,104 @@ test("exposes all six chart intervals and applies each bucket size", (t) => {
   assert.ok(details.includes("1 step"));
   assert.ok(details.includes("20 tok/s"));
   assert.ok(!details.includes("10 tok/s"));
+  h.dispose();
+});
+
+test("records completed compactions with expandable history details", async (t) => {
+  const T0 = makeT0();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
+  const shared = {};
+  const h = createHarness(shared);
+  const h2 = createHarness(shared);
+  finishStep(h, t, {}, 50, 1000);
+  const event = {
+    sessionID: "ses_1", reason: "auto",
+    tokens: { input: 1200, output: 150, reasoning: 30, cache: { read: 100, write: 0 } },
+    cost: 0.0123, model: { providerID: "opencode-go", id: "deepseek-v4.1-flash" },
+  };
+  h.emit("session.compaction.ended", event);
+  h2.emit("session.compaction.ended", event);
+  h.emit("session.compaction.failed", { ...event, reason: "auto" });
+  let panel = h.panels[0].render(h.view, { width: 440 });
+  let text = collectText(panel);
+  assert.ok(text.includes("Compactions"));
+  assert.equal(h.stores.get("compactions").Get().count, 1);
+  assert.equal(h.stores.get("compactions").Get().auto, 1);
+  const row = findNodes(panel, (n) => n.type === "row" && n.props.role === "button" && n.props.label === "Show details for Compactions")[0];
+  assert.ok(row);
+  row.props.onPress();
+  panel = h.panels[0].render(h.view, { width: 440 });
+  text = collectText(panel);
+  assert.ok(text.includes("1 automatic · 0 manual"));
+  assert.ok(text.some((line) => line.startsWith("Last compaction:")));
+  assert.ok(text.some((line) => line.includes("deepseek-v4.1-flash")));
+  assert.ok(text.includes("Tokens used: 1,380"));
+  assert.ok(text.includes("Cost: $0.0123"));
+  // A second distinct manual compaction accumulates counts and details.
+  h.emit("session.compaction.ended", {
+    sessionID: "ses_1", reason: "manual",
+    tokens: { input: 500, output: 50, reasoning: 0, cache: { read: 0, write: 0 } },
+    cost: 0.005, model: { providerID: "openai", id: "gpt-5" },
+  });
+  panel = h.panels[0].render(h.view, { width: 440 });
+  text = collectText(panel);
+  assert.ok(text.includes("1 automatic · 1 manual"));
+  assert.ok(text.includes("Tokens used: 1,930"));
+  // Clear history resets samples, averages and compaction totals.
+  h.setDialogAnswer(true);
+  const clear = findNodes(panel, (n) => n.type === "button" && n.props.text === "Clear history")[0];
+  await clear.props.onPress();
+  assert.equal(h.stores.get("compactions").Get().count, 0);
+  panel = h.panels[0].render(h.view, { width: 440 });
+  assert.match(collectText(panel).join("\n"), /No samples yet/);
+  h.dispose();
+  h2.dispose();
+});
+
+test("falls back to the Go usage API with the provider key when host usage is signed out", async (t) => {
+  const now = makeT0();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now });
+  const calls = [];
+  const shared = {
+    model: { providerId: "opencode-go" },
+    resource(path, version, items, options) {
+      assert.equal(options.server, "local");
+      if (path.startsWith("/api/experimental/usage/limits")) {
+        return { status: "ready", json: { data: null } };
+      }
+      assert.equal(path, "/api/provider/opencode-go");
+      return { status: "ready", json: { data: { settings: { apiKey: "go-test-key" } } } };
+    },
+    fetchAsync(request) {
+      calls.push(request);
+      return Promise.resolve({
+        ok: true, status: 200,
+        json: { usage: {
+          rolling: { status: "ok", percent: 4, resetsAt: new Date(now + 60000).toISOString() },
+          weekly: { status: "rate-limited", percent: 60, resetsAt: new Date(now + 86400000).toISOString() },
+          monthly: { status: "ok", percent: 20, resetsAt: new Date(now + 172800000).toISOString() },
+        } },
+      });
+    },
+  };
+  const h = createHarness(shared);
+  const tree = () => h.slots[1].render(h.view, { sessionId: "ses_1" });
+  finishStep(h, t, {}, 20, 1000);
+  assert.deepEqual(collectText(tree()), ["20 tok/s"]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://opencode.ai/zen/go/v1/usage");
+  assert.equal(calls[0].headers.Authorization, "Bearer go-test-key");
+  assert.match(calls[0].headers["User-Agent"], /^opencode\//);
+  assert.deepEqual(collectText(tree()), ["4% 5h", " · ", "60% 7d", " · ", "20% 30d", "20 tok/s"]);
+  const weekly = findNodes(tree(), (n) => n.type === "text" && n.children[0] === "60% 7d")[0];
+  assert.equal(weekly.props.color, "status-danger");
+  // Repeated renders inside the same minute reuse the fetched meters.
+  t.mock.timers.tick(1000);
+  tree();
+  assert.equal(calls.length, 1);
+  for (const [, store] of h.stores) {
+    assert.ok(!JSON.stringify(store.Get()).includes("go-test-key"), "provider key must never be persisted");
+  }
   h.dispose();
 });

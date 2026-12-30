@@ -4,13 +4,35 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.4.1] — 2026-12-30
+
+### Fixed
+
+- **Go quota on API-key installs:** when the host usage route has no Go meters (no Console session), read the local `opencode-go` provider key in memory and query the OpenCode Go usage endpoint; 5h/weekly/monthly percentages now appear for DeepSeek and other Go models left of tok/s. The key is never persisted or logged.
+- **Duplicate interval selector removed:** the repeated Chart interval row inside the lower Panel settings is gone; the top strip and Settings → TPS Stats remain.
+- **Panel tab renamed** to Token stats / Estadísticas across the nine locales, including command palette title and the pill detail link.
+
+### Added
+
+- **OpenCode Go 30-day quota:** the Go indicator now also shows monthly usage (`68% 5h · 82% 7d · 50% 30d`) in prompt, inline line, fixed pill and pill menu, with the same warning/danger colors and pulse thresholds.
+- **Compaction count:** a **Compactions** row in Recorded history shows completed `session.compaction.ended` events, with expandable details (automatic/manual split, last compaction time/model, compaction tokens and cost). Metadata only is stored in a bounded global `compactions` store with 15s duplicate suppression and cleared by Clear history.
+- **+ menu shortcut:** the panel launcher is a `session.panel` menu item with the published `tps-history.toggle` keybind, so the + menu shows `Ctrl+Alt+S` next to **Token stats**.
+- **Context-style section headers:** collapsibles use a hover-highlight header without a leading chevron; model rows get leading `models` icons and provider lines get `providers` icons; interval rows use clock icons and compaction uses the archive icon.
+
+### Changed
+
+- **Project renamed** to **opencode-tps-stats** / **TPS Stats** in package metadata, docs, URLs and display name; internal plugin id `tps-history` is retained so existing stored settings/history stay compatible.
+- **Prompt quota alignment:** quota parts use the same 12/16 typography as tok/s and center vertically on the model/toolbar line.
+- **README captures simplified:** one prompt GIF plus pill detail image, one inline GIF, one smaller 900px Token stats panel image and one subagents GIF; refreshed `chat-live.gif`, `inline-chat.gif`, `pill-detail.png` and `speed-panel.png` and removed obsolete captures.
+- Refreshed docs and tests (50 tests).
+
 ## [1.4.0] — 2026-12-30
 
 ### Added
 
 - **Live tok/s below chat message:** the `Live tok/s in chat` option now moves live tok/s (and quota, when available) under the active response and clears the prompt speed; the default remains prompt-only.
 - **Quota control and warning state:** a separate **Show subscription quota** toggle controls the OpenCode Go 5h/weekly indicator on the left of tok/s everywhere (prompt, inline line, fixed pill and pill menu). Above 75% used it turns yellow, exhausted/limited turns red, and crossing into warning triggers a soft pulse.
-- **Chart intervals:** six selectable bucket sizes — 1min, 5min, 30min, 1h, 5h and 24h — in the top control strip above the chart and again in the bottom Panel settings (plus Settings → TPS History), with the latest 48 buckets, date-aware labels and date-time interval buckets.
+- **Chart intervals:** six selectable bucket sizes — 1min, 5min, 30min, 1h, 5h and 24h — in the top control strip above the chart and again in the bottom Panel settings (plus Settings → TPS Stats), with the latest 48 buckets, date-aware labels and date-time interval buckets.
 - **Expandable detail rows:** By model shows only the concrete model name; clicking a row expands its provider line attached to the row above by an L-shaped list connector. Average by interval rows use the same connector for first/last, low/high and measured-time details; the interval dialog follows the same model/provider pattern.
 - **Descriptive setting names** across all nine locales, covering live chat display, fixed pills, subagents, quota, chart style, interval, smoothing window and history clearing.
 
@@ -49,7 +71,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 - **Speed panel layout**: the history chart and its chart-type line are now first; recorded history, per-model breakdown and hourly rows follow; **Panel settings** (including **Clear history**) sit at the bottom.
 - **Fixed-width composer pills**: speed labels isolate digits with zero-width separators and append calibrated invisible padding, keeping the pill at a constant pixel width while values and locales change.
-- **Settings**: added **Minimal view** and **Chart** options (both in Settings → TPS History; Minimal view also in Panel settings, chart type in the line above the chart).
+- **Settings**: added **Minimal view** and **Chart** options (both in Settings → TPS Stats; Minimal view also in Panel settings, chart type in the line above the chart).
 - **Chart rendering**: native chart `height` is set correctly (no overflow into following sections) and crowded x-axis labels are replaced by clean start/end hour captions.
 - Test suite expanded to 37 tests, including fixed-width pill width, wrapped pill menu, minimal view and all chart modes.
 - Locale catalogs updated across all nine languages; removed stale unused keys.
@@ -59,7 +81,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 ### Added
 
 - **Panel settings** section inside the Speed panel: inline chat line, composer pills, Include subagents, Live window (1/2/3 s), History window (6/12/24/48 h) and Clear history, all editable without opening Settings.
-- Configurable **Live window** setting (default 2 s, options 1/2/3 s) for the rolling live estimate, available in both the Speed panel and Settings → TPS History.
+- Configurable **Live window** setting (default 2 s, options 1/2/3 s) for the rolling live estimate, available in both the Speed panel and Settings → TPS Stats.
 - Screenshots and GIFs rendered by OpenCode Desktop (chat, panel, subagents) in `assets/`, with `assets/README.md` capture notes and demo-data disclosure.
 - `AGENTS.md` (architecture, invariants and change checklist for AI agents/contributors) and `CONTRIBUTING.md`.
 
@@ -78,7 +100,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 - Persistent per-step history (local receipt timestamp, derived `tok/s`, model, tokens, duration, hashed step id) in OpenCode's global plugin store, capped at 2,000 entries with deduplication across windows.
 - Subagent support by default: a dedicated composer pill shows one subagent's instantaneous speed or the token-weighted average across several, with a per-subagent detail list; live speed, active-subagent count and history include the routed session's descendant subagents, with an **Include subagents** setting to disable it.
 - Keyboard shortcut `mod+alt+s`, `/speed` slash command (toggles the panel), command palette entry and narrow-window support.
-- Settings page (TPS History) to toggle the inline line and pill, include or exclude subagents, pick the history window and clear history with a destructive confirmation dialog.
+- Settings page (TPS Stats) to toggle the inline line and pill, include or exclude subagents, pick the history window and clear history with a destructive confirmation dialog.
 - Localization for English, Spanish, French, German, Italian, Dutch, Japanese, Simplified Chinese and Traditional Chinese, with locale-aware number formatting.
 - Native Context-style design using OpenCode semantic tokens and components.
 - Unit test suite (31 tests) and GitHub Actions CI workflow.

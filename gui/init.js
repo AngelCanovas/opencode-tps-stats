@@ -6,6 +6,8 @@ const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
 
 const MAX_SAMPLES = 2000;
+const MAX_RECENT_COMPACTIONS = 20;
+const COMPACT_DUPLICATE_MS = 15000;
 const MAX_SESSIONS = 256;
 const CHARS_PER_TOKEN = 4;
 const LIVE_STALE_MS = 4000;
@@ -56,6 +58,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server");
   const Servers = ctx.GetService("Servers");
   const Composer = ctx.GetService("Composer");
+  const Http = ctx.GetService("Http");
   const Sessions = ctx.GetService("Sessions");
   const I18n = ctx.GetService("I18n");
   const Store = ctx.GetService("Store");
@@ -66,6 +69,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const samples = Store.Value("samples", []);
   const settings = Store.Value("settings", { ...DEFAULT_SETTINGS });
   const averages = Store.Value("averages", []);
+  const compactions = Store.Value("compactions", {});
   const seen = Store.Memory("seen", {});
   const live = new Map();
   let historyVersion;
@@ -196,6 +200,69 @@ module.exports = plugin.defineWindow((ctx) => {
     averages.Set([...rows.filter((x) => x.key !== key).slice(1 - MAX_SESSIONS), next]);
   }
 
+  function emptyCompactions() {
+    return { count: 0, auto: 0, manual: 0, tokens: 0, cost: 0, lastAt: 0, lastModel: "", recent: [] };
+  }
+
+  function hashText(text) {
+    let hash = 2166136261;
+    for (let i = 0; i < text.length; i++) {
+      hash ^= text.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0).toString(16).padStart(8, "0");
+  }
+
+  function readCompactions() {
+    const raw = compactions.Get();
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return emptyCompactions();
+    const count = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+    const now = Date.now();
+    const recent = Array.isArray(raw.recent) ? raw.recent.slice(-MAX_RECENT_COMPACTIONS).filter((x) =>
+      x && typeof x === "object" && typeof x.id === "string" &&
+      Number.isInteger(x.t) && x.t >= MIN_TIME && x.t <= now + MAX_FUTURE_MS &&
+      (x.reason === "auto" || x.reason === "manual") &&
+      Number.isSafeInteger(x.tokens) && x.tokens >= 0 && x.tokens <= MAX_TOKENS_PER_STEP &&
+      Number.isFinite(x.cost) && x.cost >= 0 && x.cost <= 1000000
+    ).map(({ id, t, reason, tokens, cost, model }) => ({
+      id, t, reason, tokens, cost, model: cleanText(model || "", MAX_MODEL_LENGTH),
+    })) : [];
+    return {
+      count: count(raw.count), auto: count(raw.auto), manual: count(raw.manual),
+      tokens: count(raw.tokens), cost: Number.isFinite(raw.cost) && raw.cost >= 0 && raw.cost <= 1000000000 ? raw.cost : 0,
+      lastAt: Number.isInteger(raw.lastAt) && raw.lastAt >= MIN_TIME && raw.lastAt <= now + MAX_FUTURE_MS ? raw.lastAt : 0,
+      lastModel: cleanText(raw.lastModel || "", MAX_MODEL_LENGTH),
+      recent,
+    };
+  }
+
+  function recordCompaction(serverKey, d) {
+    if (!d || typeof d !== "object" || (d.reason !== "auto" && d.reason !== "manual")) return;
+    const now = Date.now();
+    const tokens = d.tokens && typeof d.tokens === "object"
+      ? [d.tokens.input, d.tokens.output, d.tokens.reasoning]
+        .filter((v) => Number.isFinite(v) && v >= 0)
+        .reduce((sum, v) => Math.min(MAX_TOKENS_PER_STEP, sum + Math.floor(v)), 0)
+      : 0;
+    const cost = Number.isFinite(d.cost) && d.cost >= 0 && d.cost <= 1000000 ? d.cost : 0;
+    const model = modelName(d.model);
+    const id = hashText(`${serverScope(serverKey)}:${serverScope(d.sessionID)}:${d.reason}:${model}:${tokens}:${cost}`);
+    const current = readCompactions();
+    if (current.recent.some((entry) => entry.id === id && now - entry.t < COMPACT_DUPLICATE_MS)) return;
+    const recent = current.recent.concat([{ id, t: now, reason: d.reason, tokens, cost, model }]).slice(-MAX_RECENT_COMPACTIONS);
+    compactions.Set({
+      count: current.count + 1,
+      auto: current.auto + (d.reason === "auto" ? 1 : 0),
+      manual: current.manual + (d.reason === "manual" ? 1 : 0),
+      tokens: Math.min(Number.MAX_SAFE_INTEGER, current.tokens + tokens),
+      cost: current.cost + cost,
+      lastAt: now,
+      lastModel: model,
+      recent,
+    });
+    changed.Fire();
+  }
+
   // Same read-only route as Desktop's Usage dialog. Only Go exposes these two windows.
   let accountVersion = 0;
   for (const event of ["credential.switched", "credential.updated", "integration.updated"]) {
@@ -209,8 +276,8 @@ module.exports = plugin.defineWindow((ctx) => {
     return `${accountVersion}:${Math.floor(Date.now() / 60000)}`;
   }
 
-  const quotaLevels = { short: null, week: null };
-  const quotaFlash = { short: 1, week: 1 };
+  const quotaLevels = { short: null, week: null, month: null };
+  const quotaFlash = { short: 1, week: 1, month: 1 };
   const quotaTimers = new Map();
   let quotaPulseVersion = 0;
   const QUOTA_FLASH = [0.55, 1, 0.35, 1, 0.55, 1];
@@ -237,41 +304,142 @@ module.exports = plugin.defineWindow((ctx) => {
     quotaTimers.set(key, timer);
   }
 
-  function goQuota(server, version) {
-    if (!version) return null;
-    const dir = Composer.Directory();
-    if (!dir || !Server.IsLive()) return null;
-    const path = `/api/experimental/usage/limits?location%5Bdirectory%5D=${Server.EncodeUri(dir)}`;
-    const now = Date.now();
-    let res;
-    try {
-      res = Server.Resource(path, version, false, { server });
-    } catch {
-      return null;
-    }
-    if (res?.status !== "ready") return null;
-    const go = (res.json?.data || res.json)?.go;
-    const valid = (w) => Number.isFinite(w?.percent) && w.percent >= 0 && w.percent <= 100 &&
-      Number.isFinite(w.resetsAt) && w.resetsAt > now;
-    if (!valid(go?.rolling) || !valid(go?.weekly)) return null;
+  const quotaFormatCache = new Map();
+  function quotaFormatKey(key, percent, locale) {
+    return `${locale}:${key}:${percent}`;
+  }
+
+  function quotaBuild(rolling, weekly, monthly) {
     const parts = [
-      { key: "short", percent: go.rolling.percent, level: quotaLevel(go.rolling) },
-      { key: "week", percent: go.weekly.percent, level: quotaLevel(go.weekly) },
+      { key: "short", percent: rolling.percent, level: quotaLevel(rolling) },
+      { key: "week", percent: weekly.percent, level: quotaLevel(weekly) },
+      { key: "month", percent: monthly.percent, level: quotaLevel(monthly) },
     ];
     for (const part of parts) {
       const previous = quotaLevels[part.key];
       if (previous !== null && part.level > previous) flashQuota(part.key);
       quotaLevels[part.key] = part.level;
     }
-    return parts.map((part) => ({
-      ...part,
-      text: I18n.T(`quota.${part.key}`, { percent: I18n.Number(part.percent, { maxFraction: 0 }) }),
-    }));
+    const locale = I18n.Locale().id;
+    return parts.map((part) => {
+      const key = quotaFormatKey(part.key, part.percent, locale);
+      let text = quotaFormatCache.get(key);
+      if (!text) {
+        text = I18n.T(`quota.${part.key}`, { percent: I18n.Number(part.percent, { maxFraction: 0 }) });
+        if (quotaFormatCache.size < 64) quotaFormatCache.set(key, text);
+      }
+      return { ...part, text };
+    });
+  }
+
+  function goQuota(server, version) {
+    if (!version) return undefined;
+    const dir = Composer.Directory();
+    if (!dir || !Server.IsLive()) return undefined;
+    const path = `/api/experimental/usage/limits?location%5Bdirectory%5D=${Server.EncodeUri(dir)}`;
+    const now = Date.now();
+    let res;
+    try {
+      res = Server.Resource(path, version, false, { server });
+    } catch {
+      return [];
+    }
+    if (res?.status === "loading") return undefined;
+    if (res?.status !== "ready") return [];
+    const go = (res.json?.data || res.json)?.go;
+    const valid = (w) => Number.isFinite(w?.percent) && w.percent >= 0 && w.percent <= 100 &&
+      Number.isFinite(w.resetsAt) && w.resetsAt > now;
+    if (!valid(go?.rolling) || !valid(go?.weekly) || !valid(go?.monthly)) return [];
+    return quotaBuild(go.rolling, go.weekly, go.monthly);
+  }
+
+  // API-key OpenCode Go installs have no Console session, so host usage has no go meters.
+  // Read the provider key from the local server in memory only and query OpenCode Go usage.
+  let quotaDataVersion = 0;
+  const directQuotas = new Map();
+  function directQuota(server, version) {
+    if (!version || !Server.IsLive() || !Http || typeof Http.FetchAsync !== "function") return null;
+    let entry = directQuotas.get(server);
+    if (!entry) {
+      entry = { version: null, failedVersion: null, pending: false, rolling: null, weekly: null, monthly: null };
+      if (directQuotas.size >= 8) directQuotas.delete(directQuotas.keys().next().value);
+      directQuotas.set(server, entry);
+    }
+    const now = Date.now();
+    if (entry.rolling && entry.weekly && entry.monthly && entry.rolling.resetsAt > now && entry.weekly.resetsAt > now && entry.monthly.resetsAt > now) {
+      return quotaBuild(entry.rolling, entry.weekly, entry.monthly);
+    }
+    if (entry.version === version || entry.failedVersion === version || entry.pending) return null;
+    let res;
+    try {
+      res = Server.Resource("/api/provider/opencode-go", version, false, { server });
+    } catch {
+      entry.failedVersion = version;
+      return null;
+    }
+    if (res?.status === "loading") return null;
+    if (res?.status !== "ready") {
+      entry.failedVersion = version;
+      return null;
+    }
+    const key = res.json?.data?.settings?.apiKey;
+    if (typeof key !== "string" || key.length < 8 || key.length > 4096) {
+      entry.failedVersion = version;
+      return null;
+    }
+    entry.pending = true;
+    const fetchVersion = version;
+    let userAgent = "opencode/2.7.0";
+    try {
+      const reported = Server.Version && Server.Version();
+      if (typeof reported === "string" && reported.length > 0 && reported.length < 40) {
+        userAgent = `opencode/${reported.replace(/^v/, "")}`;
+      }
+    } catch {}
+    const finished = () => { entry.pending = false; };
+    Promise.resolve()
+      .then(() => Http.FetchAsync({
+        url: "https://opencode.ai/zen/go/v1/usage",
+        headers: { Accept: "application/json", Authorization: `Bearer ${key}`, "User-Agent": userAgent },
+        timeout: 10,
+      }))
+      .then((answer) => {
+        if (!answer || !answer.ok) {
+          entry.failedVersion = fetchVersion;
+          return;
+        }
+        const usage = answer.json?.usage;
+        const meter = (raw) => {
+          if (!raw || typeof raw !== "object" || !Number.isFinite(raw.percent) || raw.percent < 0 || raw.percent > 100) return null;
+          const resetsAt = typeof raw.resetsAt === "number" ? raw.resetsAt : Date.parse(raw.resetsAt);
+          if (!Number.isFinite(resetsAt)) return null;
+          return { percent: raw.percent, limited: raw.status === "rate-limited", resetsAt };
+        };
+        const rolling = meter(usage?.rolling);
+        const weekly = meter(usage?.weekly);
+        const monthly = meter(usage?.monthly);
+        if (!rolling || !weekly || !monthly) {
+          entry.failedVersion = fetchVersion;
+          return;
+        }
+        entry.version = fetchVersion;
+        entry.failedVersion = null;
+        entry.rolling = rolling;
+        entry.weekly = weekly;
+        entry.monthly = monthly;
+        quotaDataVersion++;
+        changed.Fire();
+      })
+      .catch(() => { entry.failedVersion = fetchVersion; })
+      .then(finished);
+    return null;
   }
 
   function quotaFor(server) {
     const version = server === activeServerKey() && Composer.Model()?.providerId === "opencode-go" ? quotaVersion() : null;
-    const parts = getSettings().quota ? (goQuota(server, version) || []) : [];
+    if (!version || !getSettings().quota) return { parts: [], text: "", version };
+    const host = goQuota(server, version);
+    const parts = !Array.isArray(host) ? [] : host.length ? host : (directQuota(server, version) || []);
     return { parts, text: parts.map((part) => part.text).join(" · "), version };
   }
 
@@ -295,7 +463,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const visible = !cur.pill && !cur.inline;
     const current = visible ? toolbarRate(target.server, target.sid) : null;
     if (cur.pill !== target.pill || cur.inline !== target.inline || cur.quota !== target.quota ||
-      target.pulse !== quotaPulseVersion || (visible && (
+      target.pulse !== quotaPulseVersion || target.data !== quotaDataVersion || (visible && (
       target.version !== averages.Version() ||
       (target.quotaVersion && target.quotaVersion !== quotaVersion()) ||
       target.current !== current
@@ -320,7 +488,9 @@ module.exports = plugin.defineWindow((ctx) => {
   function toolbar(view, props) {
     const cur = getSettings();
     if (cur.pill || cur.inline) {
-      toolbarTarget = { pill: cur.pill, inline: cur.inline, quota: cur.quota, pulse: quotaPulseVersion };
+      toolbarTarget = {
+        pill: cur.pill, inline: cur.inline, quota: cur.quota, pulse: quotaPulseVersion, data: quotaDataVersion,
+      };
       return null;
     }
     // Desktop calls its built-in server "sidecar" here and "local" on step events.
@@ -330,9 +500,9 @@ module.exports = plugin.defineWindow((ctx) => {
     const current = toolbarRate(server, props?.sessionId);
     toolbarTarget = {
       server, sid: props?.sessionId, current, pill: false, inline: false, quota: cur.quota,
-      version: averages.Version(), quotaVersion: quota.version, pulse: quotaPulseVersion,
+      version: averages.Version(), quotaVersion: quota.version, pulse: quotaPulseVersion, data: quotaDataVersion,
     };
-    return view.Memo("tps-history-average", `${key}:${quota.text}:${current}:${averages.Version()}:${quotaPulseVersion}:${I18n.Locale().id}`, () => {
+    return view.Memo("tps-history-average", `${key}:${quota.text}:${current}:${averages.Version()}:${quotaPulseVersion}:${quotaDataVersion}:${I18n.Locale().id}`, () => {
       const row = current == null && key && sessionTotals().find((x) => x.key === key);
       if (current == null && !row && !quota.text) return null;
       const speed = current ?? (row ? row.tokens * 1000 / row.ms : null);
@@ -343,10 +513,10 @@ module.exports = plugin.defineWindow((ctx) => {
         value && I18n.T(current == null ? "toolbar.average" : "pill.liveTitle", { value: formatted }),
       ].filter(Boolean).join(" · ");
       return ui.row({
-        role: "button", label, help: label, cursor: "pointer", radius: 4, px: 4, py: 2, gap: 8,
+        role: "button", label, help: label, cursor: "pointer", radius: 4, px: 4, py: 2, gap: 8, align: "center",
         hover: "surface-hover", onPress: view.Handler(() => Layout.OpenPanel("main")),
       }, [
-        ...quotaNodes(quota.parts, { ...MICRO }),
+        ...quotaNodes(quota.parts, { ...SUB, color: "text-weaker" }, { ...SUB, color: "text-faint" }),
         value && ui.text(value, { ...SUB, tabular: true, noWrap: true }),
       ].filter(Boolean));
     });
@@ -1187,7 +1357,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const sid = props && props.sessionId;
     return view.Memo(
       "tps-history-pill-menu",
-      `${activeServerKey()}:${sid}:${changed.Version()}:${settings.Version()}:${samples.Version()}:${quotaFor(activeServerKey()).text}:${quotaPulseVersion}:${I18n.Locale().id}`,
+      `${activeServerKey()}:${sid}:${changed.Version()}:${settings.Version()}:${samples.Version()}:${quotaFor(activeServerKey()).text}:${quotaPulseVersion}:${quotaDataVersion}:${I18n.Locale().id}`,
       () => {
         const summary = liveSummary(sid);
         const { all, recent } = totals();
@@ -1254,16 +1424,21 @@ module.exports = plugin.defineWindow((ctx) => {
 
   function disclosure(view, id, hint, render) {
     const open = !getSettings().collapsed.includes(id);
-    return ui.collapsible({
-      key: `tps-section-${id}`, title: I18n.T(`panel.${id}`), badge: hint,
-      w: "full", open, arrow: "start", ghost: true, size: "small",
-      onToggle: view.Handler(({ open }) => {
-        if (typeof open !== "boolean") return;
+    const title = I18n.T(`panel.${id}`);
+    const header = ui.row({
+      key: `tps-section-${id}-head`, w: "full", h: 22, px: 4, gap: 6, radius: 4,
+      align: "center", justify: "between", role: "button", label: title, cursor: "pointer",
+      hover: "surface-hover", press: "surface-press", hoverTransition: 0.14,
+      onPress: view.Handler(() => {
         const closed = getSettings().collapsed.filter((key) => key !== id);
-        if (!open) closed.push(id);
+        if (open) closed.push(id);
         updateSettings({ collapsed: closed });
       }),
-    }, open ? [render()] : []);
+    }, [
+      ui.text(title, { ...SUB, grow: 1, shrink: true, minW: 0, truncate: true }),
+      hint && ui.text(hint, { ...MICRO, noWrap: true, shrink: false }),
+    ].filter(Boolean));
+    return ui.col({ key: `tps-section-${id}`, w: "full", gap: 4 }, open ? [header, render()] : [header]);
   }
 
   const detailsChanged = ctx.CreateSignal();
@@ -1310,11 +1485,11 @@ module.exports = plugin.defineWindow((ctx) => {
       }
       children.push(ui.row({
         w: "full", h: 28, px: 12, gap: 6, align: "center",
-        role: "button", cursor: "pointer", hover: "surface-hover", hoverTransition: "instant",
+        role: "button", cursor: "pointer", hover: "surface-hover", press: "surface-press", hoverTransition: 0.14,
         label: open ? I18n.T("panel.hideDetails", { name: label }) : I18n.T("panel.showDetails", { name: label }),
         onPress: view.Handler(() => toggleDetail(id)),
       }, [
-        ui.icon(open ? "chevron-down" : "chevron-right", { size: 12, color: "text-faint", shrink: false }),
+        item.icon && ui.icon(item.icon, { size: 13, color: open ? "text-muted" : "text-faint", shrink: false }),
         ui.text(label, { ...LINE, grow: 1, shrink: true, minW: 0, truncate: true }),
         detail && ui.text(detail, { ...MICRO, noWrap: true, shrink: false }),
         ui.text(value, { ...LINE, weight: "medium", tabular: true, noWrap: true, shrink: false }),
@@ -1366,11 +1541,14 @@ module.exports = plugin.defineWindow((ctx) => {
         section(byModel(start, end).map((m) => {
           const parts = modelParts(m.model);
           return {
-            id: `dialog-model:${m.model}`, label: parts.name, value: rate(m.avg),
+            id: `dialog-model:${m.model}`, icon: "models", label: parts.name, value: rate(m.avg),
             detail: I18n.T("panel.rowDetail", { steps: steps(m.count), tokens: I18n.Number(m.tokens) }),
             expand: !!parts.provider,
             details: parts.provider ? [
-              ui.text(I18n.T("panel.provider", { name: parts.provider }), { ...SUB, color: "text-muted", wrap: true }),
+              ui.row({ w: "full", gap: 6, align: "center" }, [
+                ui.icon("providers", { size: 12, color: "text-faint", shrink: false }),
+                ui.text(I18n.T("panel.provider", { name: parts.provider }), { ...SUB, color: "text-muted", wrap: true, grow: 1 }),
+              ]),
             ] : [],
           };
         }), view),
@@ -1582,6 +1760,7 @@ module.exports = plugin.defineWindow((ctx) => {
     if (!ok) return;
     samples.Set([]);
     averages.Set([]);
+    compactions.Set(emptyCompactions());
     changed.Fire();
   }
 
@@ -1763,8 +1942,6 @@ module.exports = plugin.defineWindow((ctx) => {
           onChange: view.Handler((event) => updateSettings({ quota: event.checked === true })),
         })),
         divider(),
-        row(I18n.T("settings.interval.title"), intervalControl(view, cur, "tps-history-panel-interval-bottom")),
-        divider(),
         row(I18n.T("settings.live.title"), ui.segmented({
           key: "tps-history-panel-live",
           items: LIVE_OPTIONS.map((s) => ({ id: String(s), label: I18n.T("settings.live.seconds", { count: s }) })),
@@ -1804,7 +1981,7 @@ module.exports = plugin.defineWindow((ctx) => {
           const quota = quotaFor(active);
           return view.Memo(
             "tps-history-inline",
-            `${active}:${props.sessionId}:${props.messageId}:${quota.text}:${quotaPulseVersion}:${changed.Version()}:${settings.Version()}:${I18n.Locale().id}`,
+            `${active}:${props.sessionId}:${props.messageId}:${quota.text}:${quotaPulseVersion}:${quotaDataVersion}:${changed.Version()}:${settings.Version()}:${I18n.Locale().id}`,
             () => {
               const summary = liveSummary(props.sessionId);
               if (summary.current == null) return null;
@@ -1839,7 +2016,7 @@ module.exports = plugin.defineWindow((ctx) => {
         title: I18n.T("panel.title"),
         description: I18n.T("panel.description"),
         icon: "clock",
-        launcher: true,
+        launcher: false,
         mobile: { title: I18n.T("panel.title"), order: 60, kind: "menu", icon: "clock" },
         render: (view, props) => {
           const sid = props && props.sessionId;
@@ -1880,27 +2057,56 @@ module.exports = plugin.defineWindow((ctx) => {
                 ]));
               } else {
                 body.push(chartHeader(view, curSettings), chartView(view, buckets, curSettings.chartType));
-                body.push(disclosure(view, "history", I18n.T("panel.historyHint", { max: I18n.Number(MAX_SAMPLES) }), () => section([
-                  [I18n.T("panel.lastHour"), rate(recent.avg), steps(recent.count)],
-                  [I18n.T("panel.peak"), rate(all.peak), I18n.T("panel.peakDetail")],
-                  [I18n.T("panel.tokens"), I18n.Number(all.tokens)],
-                ])));
+                body.push(disclosure(view, "history", I18n.T("panel.historyHint", { max: I18n.Number(MAX_SAMPLES) }), () => {
+                  const compacted = readCompactions();
+                  const lastStamp = compacted.lastAt
+                    ? `${I18n.Date(compacted.lastAt, "monthDay")} ${I18n.Date(compacted.lastAt, "time")}`
+                    : I18n.T("panel.compactionNever");
+                  const lastName = compacted.lastAt && compacted.lastModel ? modelParts(compacted.lastModel).name : "";
+                  const details = [
+                    ui.text(I18n.T("panel.compactionCounts", {
+                      auto: I18n.Number(compacted.auto), manual: I18n.Number(compacted.manual),
+                    }), { ...SUB, color: "text-muted", wrap: true }),
+                    ui.text(I18n.T("panel.compactionLast", { value: lastStamp }) + (lastName ? ` · ${lastName}` : ""),
+                      { ...MICRO, color: "text-weaker", wrap: true }),
+                  ];
+                  if (compacted.tokens > 0) {
+                    details.push(ui.text(I18n.T("panel.compactionTokens", { value: I18n.Number(compacted.tokens) }),
+                      { ...MICRO, color: "text-weaker", wrap: true }));
+                  }
+                  if (compacted.cost > 0) {
+                    details.push(ui.text(I18n.T("panel.compactionCost", { value: I18n.Number(compacted.cost, { maxFraction: 4 }) }),
+                      { ...MICRO, color: "text-weaker", wrap: true }));
+                  }
+                  return section([
+                    [I18n.T("panel.lastHour"), rate(recent.avg), steps(recent.count)],
+                    [I18n.T("panel.peak"), rate(all.peak), I18n.T("panel.peakDetail")],
+                    [I18n.T("panel.tokens"), I18n.Number(all.tokens)],
+                    {
+                      id: "compactions", icon: "archive", label: I18n.T("panel.compactions"),
+                      value: I18n.Number(compacted.count), expand: true, details,
+                    },
+                  ], view);
+                }));
                 if (models.length) {
                   body.push(disclosure(view, "models", I18n.T("panel.intervalHint", { interval: intervalLabel(curSettings.interval), count: I18n.Number(CHART_BUCKETS) }), () => section(models.map((m) => {
                     const parts = modelParts(m.model);
                     return {
-                      id: `model:${m.model}`, label: parts.name, value: rate(m.avg),
+                      id: `model:${m.model}`, icon: "models", label: parts.name, value: rate(m.avg),
                       detail: compact ? steps(m.count) : I18n.T("panel.rowDetail", { steps: steps(m.count), tokens: I18n.Number(m.tokens) }),
                       expand: !!parts.provider,
                       details: parts.provider ? [
-                        ui.text(I18n.T("panel.provider", { name: parts.provider }), { ...SUB, color: "text-muted", wrap: true }),
+                        ui.row({ w: "full", gap: 6, align: "center" }, [
+                          ui.icon("providers", { size: 12, color: "text-faint", shrink: false }),
+                          ui.text(I18n.T("panel.provider", { name: parts.provider }), { ...SUB, color: "text-muted", wrap: true, grow: 1 }),
+                        ]),
                       ] : [],
                     };
                   }), view)));
                 }
                 if (active.length) {
                   body.push(disclosure(view, "hourly", I18n.T("panel.intervalHint", { interval: intervalLabel(curSettings.interval), count: I18n.Number(CHART_BUCKETS) }), () => section(active.map((b) => ({
-                    id: `bucket:${b.start}:${b.end}`, label: b.label, value: rate(b.avg),
+                    id: `bucket:${b.start}:${b.end}`, icon: "clock", label: b.label, value: rate(b.avg),
                     detail: compact ? steps(b.count) : I18n.T("panel.rowDetail", { steps: steps(b.count), tokens: I18n.Number(b.tokens) }),
                     expand: true,
                     details: [
@@ -1937,6 +2143,20 @@ module.exports = plugin.defineWindow((ctx) => {
         run: () => {
           Layout.TogglePanel("main");
           return null;
+        },
+      }),
+    );
+    registrations.push(
+      ctx.AddMenuItem({
+        menu: "session.panel",
+        id: "panel-launcher",
+        title: I18n.T("panel.title"),
+        description: I18n.T("panel.description"),
+        icon: "clock",
+        order: 60,
+        keybind: "tps-history.toggle",
+        run: () => {
+          Layout.OpenPanel("main");
         },
       }),
     );
@@ -2000,6 +2220,15 @@ module.exports = plugin.defineWindow((ctx) => {
       }),
     );
   }
+
+  subscribe("session.compaction.ended", (event) => {
+    if (!event || event.type !== "session.compaction.ended") return;
+    const d = event.data;
+    if (!d || !isId(d.sessionID)) return;
+    const serverKey = serverKeyOf(event);
+    if (!getSettings().subagents && isSubagent(serverKey, d.sessionID)) return;
+    recordCompaction(serverKey, d);
+  });
 
   register();
   I18n.Changed.Connect(() => register());

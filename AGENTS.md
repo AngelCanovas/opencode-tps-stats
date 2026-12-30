@@ -1,12 +1,12 @@
 # AGENTS.md
 
-Guidance for AI coding agents and contributors working on **TPS History**, an OpenCode Desktop GUI plugin.
+Guidance for AI coding agents and contributors working on **TPS Stats**, an OpenCode Desktop GUI plugin.
 
 ## Project at a glance
 
 - Single window-half GUI plugin for OpenCode Desktop (native Rune app, GUI contract `1.22`, target OpenCode `2.7.0+`).
 - Default: prompt speed shows a live estimate with a tilde, then a stable session average. The in-chat live line, fixed pills and quota display are toggles; there is no Minimal view setting.
-- No server part, TUI part, build step, runtime dependencies, direct provider calls or privileged capabilities.
+- No server part, TUI part, build step, runtime dependencies or privileged capabilities; the only external request is the OpenCode Go usage fallback.
 
 ## Commands
 
@@ -23,13 +23,13 @@ When a real `opencode-desktop` is available, a local plugin can be tried with:
 
 ```sh
 opencode-desktop --plugin-dir "$PWD/gui"
-# or copy gui/ into ~/.config/opencode/plugins/opencode-tps-history/ and reload
+# or copy gui/ into ~/.config/opencode/plugins/opencode-tps-stats/ and reload
 ```
 
 ## Layout
 
 ```text
-gui/plugin.toml        # manifest: id tps-history, contract 1.22, global stores samples/settings/averages
+gui/plugin.toml        # manifest: id tps-history, contract 1.22, global stores samples/settings/averages/compactions
 gui/init.js            # the whole window half: events, store, slot, pills, panel, command, settings page
 gui/locales/*.json     # flat catalogs: en, es, fr, de, it, nl, ja, zh, zht
 test/plugin.test.js    # Node test suite with a mocked @opencode/plugin + @opencode/ui host
@@ -54,20 +54,22 @@ assets/                # screenshots and GIFs embedded in README.md
 
 - Keep the native OpenCode Desktop look: only semantic color tokens (`text-weak`, `text-weaker`, `text-chrome`, `status-success`, `surface-1`, `bg-base`, `border-weak`, …) and `ui.*` host nodes; no hex colors, CSS injection, emojis, custom fonts or web-isms.
 - Match the built-in Context panel's typography/spacing (`LINE`, `SUB`, `MICRO`, `CARD`, 0.5 pt `border-weak` dividers, right-aligned tabular values, quiet `text-faint`/`text-weaker` hints).
-- Keep settings in Settings → TPS History and Speed. Chart interval and style live above the chart; interval is also in Panel settings and all other controls go there. Persist section visibility on toggle.
+- Keep settings in Settings → TPS Stats and Speed. Chart interval and style live above the chart; interval is also in Panel settings and all other controls go there. Persist section visibility on toggle.
 - All user-visible strings go through `I18n.T` / `I18n.Number` / `I18n.Date` with keys present in **all nine** locale files and matching `{{placeholders}}`. `ja`, `zh` and `zht` omit `.one` plural forms and only define `.other`. Update every catalog when adding a key; the test suite enforces parity.
-- **Charts**: interval and mode controls above the always-visible `ui.canvas` plot; interval repeated in the bottom Panel settings. Use normalized x coordinates for pointer selection. The interval dialog reads measured steps in [start, end). Keep secondary sections collapsible and hover transient.
+- **Charts**: interval and mode controls above the always-visible `ui.canvas` plot (no duplicate interval control in Panel settings). Use normalized x coordinates for pointer selection. The interval dialog reads measured steps in [start, end). Secondary section headers use a hover-highlight row without a leading chevron; the launcher is a `session.panel` menu item with `keybind: "tps-history.toggle"` so the + menu shows Ctrl+Alt+S while the panel itself has `launcher: false`.
 - **Fixed-width composer pills**: `fixedRate` and `fixedPercent` keep the speed/quota pill a constant pixel width across values and locales. They isolate glyphs with zero-width separators (`\u200b`), pad integers/percentages with NBSP, compute width deficits from calibrated Inter metrics (`DIGIT_W`, `BLANK_W`, `PAD_TARGET`) and append invisible pads from `PAD_SPACES`. Quota is prefixed with `fixedQuota`. Do not replace this with proportional padding; recalibrate constants if host font metrics change.
 - **Pill detail cards**: use `renderMenu` (`pillMenu`, `subagentPillMenu`) with wrapped ui.col blocks instead of `rows`, because native composer-pill rows truncate `detail` at `max_w 120`. The main card shows quota, full model name and last-hour average without ellipsis; the capsule carries the query result quota left and uses the warning/danger tone.
 - **Inline chat line**: with `settings.inline` enabled, render live tok/s (and quota when available) as the classic line below the active message and return `null` from the prompt toolbar; the default `inline: false` keeps the prompt live/average toolbar. No Minimal view pin.
-- **Quota**: only OpenCode Go usage from the host resource; render 5h/weekly parts left of tok/s. Each part is `status-warning` above 75% used and `status-danger` when `limited` or 100%, with a short opacity pulse on escalation; `settings.quota: false` hides it everywhere. Keep quota out of persistent stores.
-- **Expandable rows**: models show concrete model name only; provider and interval details expand below with an L-shaped `ui.canvas` branch, the same pattern in the By model, Average by interval and interval dialog lists. Keep `expandedRows` transient and invalidate the panel on `detailsChanged`.
+- **Quota**: render 5h/weekly/monthly parts left of tok/s (`percent type`, e.g. `68% 5h · 82% 7d · 50% 30d`). Prefer the host `/api/experimental/usage/limits` Go meters; when that is signed out/empty on an `opencode-go` provider, read the provider API key from `/api/provider/opencode-go` in memory only and fetch `https://opencode.ai/zen/go/v1/usage` through `Http.FetchAsync` (10s timeout, never persist/log the key or response). Each part is `status-warning` above 75% used and `status-danger` when `limited` or 100%, with a short opacity pulse on escalation; `settings.quota: false` hides it everywhere. Keep quota out of persistent stores.
+- **Compactions**: listen to `session.compaction.ended`; persist only metadata (time, reason, input+output+reasoning tokens, cost, sanitized model) in the bounded `compactions` store with 15s rolling duplicate suppression; never store compaction text or raw session ids. Show count in Recorded history with expandable details; Clear history resets it.
+- **Expandable rows**: models show concrete model name only with a leading `models` icon; provider (with `providers` icon) and interval (clock icon) details expand below with an L-shaped `ui.canvas` branch, the same pattern in the By model, Average by interval and interval dialog lists. Keep `expandedRows` transient and invalidate the panel on `detailsChanged`; header toggles use hover highlight and no leading chevron icons.
 - The only server read is the native usage resource for the selected OpenCode Go workspace. No new capabilities, external assets or dependencies.
 
 ### Stores
 
 - `samples` (global): array of `{ t, tps, model, tokens, ms, id? }` capped at 2,000. Old samples without `id` are still accepted.
 - `settings` (global): inline, pill, interval (60/300/1800/3600/18000/86400 seconds), subagents, liveSeconds, quota, chartType, displayVersion and collapsed section ids. Legacy `windowHours`/`minimal` fields are ignored and old display defaults migrate.
+- `compactions` (global): `{ count, auto, manual, tokens, cost, lastAt, lastModel, recent[] }` bounded to the latest 20 recent metadata entries; cleared with history.
 - `averages` (global): bounded totals for 256 server/session pairs. Update only after accepting a unique completed sample. Never age totals with the chart or add descendant steps to the parent average.
 - `seen` (`Store.Memory`, ephemeral): bounded deduplication registry for step sample ids.
 
@@ -83,7 +85,7 @@ assets/                # screenshots and GIFs embedded in README.md
 
 ## Security and privacy
 
-- No direct external requests, credentials, telemetry or privileged capabilities.
+- No network access except the in-memory OpenCode Go usage fallback when host usage lacks Go meters; no telemetry, no other credentials handling, no privileged capabilities.
 - Treat every event payload and every stored sample as untrusted input: validate types, bounds and ordering; reconstruct records instead of passing raw objects through; strip control and bidirectional formatting characters from model strings (`cleanText`).
 - Persisted IDs must not contain raw server URLs or userinfo; use `serverScope`.
 - Report vulnerabilities privately as described in `SECURITY.md`; do not open public issues for security defects.
