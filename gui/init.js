@@ -6,6 +6,7 @@ const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
 
 const MAX_SAMPLES = 2000;
+const MAX_SESSIONS = 256;
 const CHARS_PER_TOKEN = 4;
 const LIVE_STALE_MS = 4000;
 const MAX_WINDOW_SAMPLES = 256;
@@ -22,9 +23,10 @@ const MAX_FUTURE_MS = 300000;
 const MAX_SERVER_SKEW_MS = 86400000;
 const REDRAW_MS = 100;
 const HOUR = 3600000;
-const WINDOW_OPTIONS = [6, 12, 24, 48];
+const WINDOW_OPTIONS = [3, 6, 12, 24, 48];
+const SECTIONS = ["history", "models", "hourly", "config"];
 const LIVE_OPTIONS = [1, 2, 3];
-const CHART_OPTIONS = ["bars", "line", "sparkline", "volume"];
+const CHART_OPTIONS = ["bars", "line", "candles", "sparkline", "volume"];
 const MAX_FAMILY = 128;
 const MAX_PARENT_LINKS = 256;
 const MAX_FAMILY_INDEX = 512;
@@ -39,7 +41,7 @@ const PAD_SPACES = [
   ["\u2005", 3.21], ["\u2000", 7.096], ["\u2007", 8.384],
 ];
 const DEFAULT_SETTINGS = Object.freeze({
-  inline: true, pill: true, windowHours: 12, subagents: true, liveSeconds: 2, minimal: false, chartType: "bars",
+  inline: false, pill: false, windowHours: 12, subagents: true, liveSeconds: 2, minimal: true, displayVersion: 3, chartType: "bars",
 });
 
 // Match Context's tab_shared.js and tab_ledger.js.
@@ -51,6 +53,7 @@ const CARD = { w: "full", radius: 6, fill: "bg-base", border: "border-base", bor
 module.exports = plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server");
   const Servers = ctx.GetService("Servers");
+  const Composer = ctx.GetService("Composer");
   const Sessions = ctx.GetService("Sessions");
   const I18n = ctx.GetService("I18n");
   const Store = ctx.GetService("Store");
@@ -60,6 +63,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
   const samples = Store.Value("samples", []);
   const settings = Store.Value("settings", { ...DEFAULT_SETTINGS });
+  const averages = Store.Value("averages", []);
   const seen = Store.Memory("seen", {});
   const live = new Map();
   let historyVersion;
@@ -80,12 +84,15 @@ module.exports = plugin.defineWindow((ctx) => {
     const raw = settings.Get();
     const base = !raw || typeof raw !== "object" || Array.isArray(raw) ? DEFAULT_SETTINGS : raw;
     settingsCache = {
-      inline: base.inline !== false,
-      pill: base.pill !== false,
+      collapsed: SECTIONS.filter((id) => Array.isArray(base.collapsed) && base.collapsed.includes(id)),
+      inline: base.displayVersion === 3 && base.inline === true,
+      // Older settings persisted both previous defaults even on unrelated edits.
+      displayVersion: 3,
+      pill: base.displayVersion === 3 && base.pill === true,
       windowHours: WINDOW_OPTIONS.includes(base.windowHours) ? base.windowHours : DEFAULT_SETTINGS.windowHours,
       subagents: base.subagents !== false,
       liveSeconds: LIVE_OPTIONS.includes(base.liveSeconds) ? base.liveSeconds : DEFAULT_SETTINGS.liveSeconds,
-      minimal: base.minimal === true,
+      minimal: base.displayVersion !== 3 || base.minimal !== false,
       chartType: CHART_OPTIONS.includes(base.chartType) ? base.chartType : DEFAULT_SETTINGS.chartType,
     };
     settingsVersion = version;
@@ -163,6 +170,121 @@ module.exports = plugin.defineWindow((ctx) => {
     const next = base.concat([clean]);
     samples.Set(next.length > MAX_SAMPLES ? next.slice(-MAX_SAMPLES) : next);
     return true;
+  }
+
+  // Keep independent totals: rotating the global history must not change idle sessions.
+  function sessionKey(server, sid) {
+    return `${serverScope(server)}:${serverScope(sid)}`;
+  }
+
+  function sessionTotals() {
+    const data = averages.Get();
+    if (!Array.isArray(data)) return [];
+    return data.slice(-MAX_SESSIONS).filter((x) => x && typeof x.key === "string" &&
+      /^(local|s[0-9a-f]{8}):(local|s[0-9a-f]{8})$/.test(x.key) &&
+      Number.isSafeInteger(x.tokens) && x.tokens > 0 && Number.isSafeInteger(x.ms) && x.ms > 0)
+      .map(({ key, tokens, ms }) => ({ key, tokens, ms }));
+  }
+
+  function addSessionStep(server, sid, tokens, ms) {
+    const key = sessionKey(server, sid);
+    const rows = sessionTotals();
+    const prev = rows.find((x) => x.key === key);
+    const next = { key, tokens: tokens + (prev?.tokens || 0), ms: ms + (prev?.ms || 0) };
+    averages.Set([...rows.filter((x) => x.key !== key).slice(1 - MAX_SESSIONS), next]);
+  }
+
+  // Same read-only route as Desktop's Usage dialog. Only Go exposes these two windows.
+  let accountVersion = 0;
+  for (const event of ["credential.switched", "credential.updated", "integration.updated"]) {
+    subscribe(event, () => {
+      accountVersion++;
+      changed.Fire();
+    });
+  }
+
+  function quotaVersion() {
+    return `${accountVersion}:${Math.floor(Date.now() / 60000)}`;
+  }
+
+  function goQuota(server, version) {
+    if (!version) return "";
+    const dir = Composer.Directory();
+    if (!dir || !Server.IsLive()) return "";
+    const path = `/api/experimental/usage/limits?location%5Bdirectory%5D=${Server.EncodeUri(dir)}`;
+    const now = Date.now();
+    let res;
+    try {
+      res = Server.Resource(path, version, false, { server });
+    } catch {
+      return "";
+    }
+    if (res?.status !== "ready") return "";
+    const go = (res.json?.data || res.json)?.go;
+    const valid = (w) => Number.isFinite(w?.percent) && w.percent >= 0 && w.percent <= 100 &&
+      Number.isFinite(w.resetsAt) && w.resetsAt > now;
+    if (!valid(go?.rolling) || !valid(go?.weekly)) return "";
+    return I18n.T("toolbar.quota", {
+      short: I18n.Number(go.rolling.percent), week: I18n.Number(go.weekly.percent),
+    });
+  }
+
+  let toolbarSlot;
+  let toolbarTarget;
+  function mountToolbar() {
+    if (toolbarSlot) toolbarSlot.Withdraw();
+    toolbarSlot = ctx.AddSlot({ id: "session-average", at: "composer.toolbar", render: toolbar });
+  }
+
+  function toolbarRate(server, sid) {
+    return isId(sid) && server === activeServerKey() && live.size ? liveSummary(sid).current : null;
+  }
+
+  // Rune dev-1640 caches the whole composer region across signal fires and
+  // Contribution.Refresh(). Invalidate just this slot when its reading changes.
+  changed.Connect(() => {
+    const target = toolbarTarget;
+    if (!target || !toolbarSlot) return;
+    const pill = getSettings().pill;
+    if (pill !== target.pill || (!pill && (
+      target.version !== averages.Version() || (target.quotaVersion && target.quotaVersion !== quotaVersion()) ||
+      target.current !== toolbarRate(target.server, target.sid)
+    ))) {
+      toolbarTarget = null;
+      mountToolbar();
+    }
+  });
+
+  function toolbar(view, props) {
+    if (getSettings().pill) {
+      toolbarTarget = { pill: true };
+      return null;
+    }
+    // Desktop calls its built-in server "sidecar" here and "local" on step events.
+    const server = props?.server === "sidecar" ? "local" : normalizeServerKey(props?.server) || activeServerKey();
+    const key = isId(props?.sessionId) ? sessionKey(server, props.sessionId) : "";
+    const version = server === activeServerKey() && Composer.Model()?.providerId === "opencode-go" ? quotaVersion() : null;
+    const quota = goQuota(server, version);
+    const current = toolbarRate(server, props?.sessionId);
+    toolbarTarget = { server, sid: props?.sessionId, current, pill: false, version: averages.Version(), quotaVersion: version };
+    return view.Memo("tps-history-average", `${key}:${quota}:${current}:${averages.Version()}:${I18n.Locale().id}`, () => {
+      const row = current == null && key && sessionTotals().find((x) => x.key === key);
+      if (current == null && !row && !quota) return null;
+      const speed = current ?? (row ? row.tokens * 1000 / row.ms : null);
+      const formatted = speed == null ? "" : rate(speed);
+      const value = current == null ? formatted : I18n.T("inline.estimate", { value: formatted });
+      const label = [
+        quota && I18n.T("toolbar.used", { quota }),
+        value && I18n.T(current == null ? "toolbar.average" : "pill.liveTitle", { value: formatted }),
+      ].filter(Boolean).join(" · ");
+      return ui.row({
+        role: "button", label, help: label, cursor: "pointer", radius: 4, px: 4, py: 2, gap: 8,
+        hover: "surface-hover", onPress: view.Handler(() => Layout.OpenPanel("main")),
+      }, [
+        quota && ui.text(quota, { ...MICRO, color: "text-weaker", tabular: true, noWrap: true }),
+        value && ui.text(value, { ...SUB, tabular: true, noWrap: true }),
+      ].filter(Boolean));
+    });
   }
 
   function recorded(id) {
@@ -626,13 +748,16 @@ module.exports = plugin.defineWindow((ctx) => {
   });
 
   listen("session.step.ended", (_event, d, s) => {
-    if (s) {
-      clearTimeout(s.timer);
-      live.delete(s.key);
-      changed.Fire();
-    }
+    if (!s) return;
+    clearTimeout(s.timer);
+    live.delete(s.key);
+    recordStep(d, s);
+    changed.Fire();
+  });
+
+  function recordStep(d, s) {
     // Only fully observed steps with ordered server timestamps are recorded.
-    if (!s || !s.seenStarted || !s.seenFirstToken || !s.seenStreamed) return;
+    if (!s.seenStarted || !s.seenFirstToken || !s.seenStreamed) return;
     if (!s.started || !s.firstToken || !s.streamed) return;
     if (s.started > s.firstToken || s.firstToken > s.streamed) return;
     const tokens = d.tokens;
@@ -662,8 +787,11 @@ module.exports = plugin.defineWindow((ctx) => {
       ms,
       id: sampleId,
     };
-    if (pushSample(sample)) markRecorded(sampleId, sample.t);
-  });
+    if (pushSample(sample)) {
+      markRecorded(sampleId, sample.t);
+      addSessionStep(s.serverKey, d.sessionID, total, ms);
+    }
+  }
 
   function isLive(s) {
     return !!s && s.lastTps != null && Date.now() - s.lastAt < LIVE_STALE_MS;
@@ -750,23 +878,24 @@ module.exports = plugin.defineWindow((ctx) => {
     for (const b of buckets) labels.set(b.hour, (labels.get(b.hour) || 0) + 1);
     for (const b of buckets) if (labels.get(b.hour) > 1) b.hour = `${b.hour} ${offsetLabel(b.start)}`;
     for (const x of readHistory()) {
-      for (const b of buckets) {
-        if (x.t >= b.start && x.t < b.end) {
-          b.tokens += x.tokens;
-          b.ms += x.ms;
-          b.count++;
-          break;
-        }
+      const b = buckets[Math.floor((x.t - buckets[0].start) / HOUR)];
+      if (!b) continue;
+      if (!b.count || x.t < b.first) {
+        b.first = x.t;
+        b.open = x.tps;
       }
+      if (!b.count || x.t >= b.last) {
+        b.last = x.t;
+        b.close = x.tps;
+      }
+      b.low = b.count ? Math.min(b.low, x.tps) : x.tps;
+      b.high = b.count ? Math.max(b.high, x.tps) : x.tps;
+      b.tokens += x.tokens;
+      b.ms += x.ms;
+      b.count++;
     }
-    return buckets.map((b) => ({
-      hour: b.hour,
-      start: b.start,
-      end: b.end,
-      avg: b.tokens > 0 && b.ms > 0 ? b.tokens * 1000 / b.ms : null,
-      count: b.count,
-      tokens: b.tokens,
-    }));
+    for (const b of buckets) b.avg = b.ms ? b.tokens * 1000 / b.ms : null;
+    return buckets;
   }
 
   let summary;
@@ -774,7 +903,8 @@ module.exports = plugin.defineWindow((ctx) => {
     const version = samples.Version();
     const minute = Math.floor(Date.now() / 60000);
     const windowHours = getSettings().windowHours;
-    if (!summary || summary.version !== version || summary.minute !== minute || summary.windowHours !== windowHours) {
+    const locale = I18n.Locale().id;
+    if (!summary || summary.version !== version || summary.minute !== minute || summary.windowHours !== windowHours || summary.locale !== locale) {
       const now = Date.now();
       const hours = hourly(windowHours);
       const windowStart = hours.length ? hours[0].start : now;
@@ -782,6 +912,7 @@ module.exports = plugin.defineWindow((ctx) => {
       summary = {
         version,
         minute,
+        locale,
         windowHours,
         all: stats(0),
         recent: stats(now - HOUR),
@@ -900,7 +1031,7 @@ module.exports = plugin.defineWindow((ctx) => {
     changed.Version();
     settings.Version();
     const cur = getSettings();
-    if (!cur.pill || !cur.subagents || cur.minimal) return null;
+    if (!cur.pill || !cur.subagents) return null;
     const sid = props && props.sessionId;
     if (!isId(sid)) return null;
     const data = subagentStates(sid);
@@ -992,7 +1123,7 @@ module.exports = plugin.defineWindow((ctx) => {
     changed.Version();
     settings.Version();
     const curSettings = getSettings();
-    if (!curSettings.pill || curSettings.minimal) return null;
+    if (!curSettings.pill) return null;
     const sid = props && props.sessionId;
     const summary = liveSummary(sid);
     const { recent } = totals();
@@ -1007,7 +1138,21 @@ module.exports = plugin.defineWindow((ctx) => {
     };
   }
 
-  function section(title, hint, rows) {
+  function disclosure(view, id, hint, render) {
+    const open = !getSettings().collapsed.includes(id);
+    return ui.collapsible({
+      key: `tps-section-${id}`, title: I18n.T(`panel.${id}`), badge: hint,
+      w: "full", open, arrow: "start", ghost: true, size: "small",
+      onToggle: view.Handler(({ open }) => {
+        if (typeof open !== "boolean") return;
+        const closed = getSettings().collapsed.filter((key) => key !== id);
+        if (!open) closed.push(id);
+        updateSettings({ collapsed: closed });
+      }),
+    }, open ? [render()] : []);
+  }
+
+  function section(rows) {
     const children = [];
     for (const [label, value, detail] of rows) {
       if (children.length) children.push(ui.box({ w: "full", h: 0.5, fill: "border-weak" }));
@@ -1017,35 +1162,199 @@ module.exports = plugin.defineWindow((ctx) => {
         ui.text(value, { ...LINE, weight: "medium", tabular: true, noWrap: true, shrink: false }),
       ].filter(Boolean)));
     }
-    return ui.col({ w: "full", gap: 4 }, [
-      ui.row({ w: "full", h: 20, align: "center", justify: "between" }, [
-        ui.text(title, SUB), ui.text(hint, MICRO),
+    return ui.col({ ...CARD, pad: 0.5 }, children);
+  }
+
+  const chartChanged = ctx.CreateSignal();
+  let hover = null;
+
+  function intervalDialog(_view, props) {
+    const { start, end } = props.data || {};
+    if (!isServerTime(start) || !isServerTime(end) || end <= start || end - start > 48 * HOUR) return null;
+    const rows = readHistory().filter((x) => x.t >= start && x.t < end).sort((a, b) => a.t - b.t);
+    const stamp = (t) => `${I18n.Date(t, "monthDay")} ${I18n.Date(t, "time")}`;
+    const header = ui.dialogHeader({
+      title: I18n.T("panel.title"), description: `${stamp(start)} – ${stamp(end)} · ${offsetLabel(start)}`,
+    });
+    if (!rows.length) return ui.col({ w: "full", pb: 16 }, [header, ui.text(I18n.T("panel.windowEmpty"), { ...SUB, px: 16 })]);
+    const speeds = rows.map((r) => r.tps).sort((a, b) => a - b);
+    const n = speeds.length;
+    const median = (speeds[Math.floor((n - 1) / 2)] + speeds[Math.floor(n / 2)]) / 2;
+    const tokens = rows.reduce((sum, r) => sum + r.tokens, 0);
+    const ms = rows.reduce((sum, r) => sum + r.ms, 0);
+    const pair = (a, b) => `${I18n.Number(a, { maxFraction: 1 })} / ${rate(b)}`;
+    return ui.col({ w: "full", pb: 16, gap: 8 }, [
+      header,
+      ui.col({ w: "full", px: 16, gap: 8 }, [
+        section([
+          [I18n.T("chart.average"), rate(tokens * 1000 / ms), steps(n)],
+          [I18n.T("chart.ends"), pair(rows[0].tps, rows[n - 1].tps)],
+          [I18n.T("chart.range"), pair(speeds[0], speeds[n - 1])],
+          [I18n.T("chart.median"), rate(median)],
+          ["P95", rate(speeds[Math.ceil(n * 0.95) - 1])],
+          [I18n.T("panel.tokens"), I18n.Number(tokens)],
+          [I18n.T("chart.duration"), `${I18n.Number(ms / 1000, { maxFraction: 3 })} s`],
+        ]),
+        ui.text(I18n.T("panel.models"), SUB),
+        section(byModel(start, end).map((m) => [
+          modelLabel(m.model), rate(m.avg), I18n.T("panel.rowDetail", { steps: steps(m.count), tokens: I18n.Number(m.tokens) }),
+        ])),
       ]),
-      ui.col({ ...CARD, pad: 0.5 }, children),
     ]);
   }
 
-  function chartView(hours, type) {
+  // The host chart has no point-click event. Share the same normalized x coordinate
+  // for hit testing, bar centers, the crosshair and the three-hour moving average.
+  function plot(view, hours, type, scope, index) {
+    const spark = type === "sparkline";
+    const line = type === "line" || spark;
+    const candles = type === "candles";
     const volume = type === "volume";
-    const values = hours.map((b) => (volume ? b.tokens : b.avg || 0));
-    const kind = type === "line" ? "line" : type === "sparkline" ? "sparkline" : "bar";
+    const width = 600;
+    const height = spark ? 60 : 156;
+    const stride = width / hours.length;
+    const x = (i) => (i + 0.5) * stride;
+    const values = hours.map((b) => volume ? b.tokens : b.avg);
+    const high = Math.max(0, ...hours.map((b, i) => candles ? b.high || 0 : values[i] || 0));
+    const unit = Math.pow(10, Math.floor(Math.log10(high || 1)) - 1);
+    const max = Math.max(unit, Math.ceil(high / unit / 4) * unit * 4);
+    const y = (v) => height - 4 - (height - 12) * v / max;
+    const shapes = [];
+    const stroke = (from, to, color, size = 1, dash) =>
+      shapes.push({ kind: "line", from, to, color, width: size, dash });
+    if (!spark) {
+      for (let i = 0; i <= 4; i++) {
+        const pos = y(max * i / 4);
+        stroke([0, pos], [width, pos], "border-weak", 1, i ? [3, 5] : undefined);
+      }
+    }
+    let previousTrend = null;
+    const trend = [];
+    let points = [];
+    function flush() {
+      if (!points.length) return;
+      if (!spark && points.length > 1) {
+        shapes.push({
+          kind: "polygon", points: [...points, [points[points.length - 1][0], y(0)], [points[0][0], y(0)]],
+          gradient: { kind: "linear", from: [0, 0], to: [0, height], stops: [
+            { offset: 0, color: "accent-subtle" }, { offset: 1, color: "surface-1" },
+          ] },
+        });
+      }
+      if (points.length > 1) shapes.push({ kind: "polyline", points, color: "text-interactive", width: 2.5, join: "round" });
+      for (const center of points) shapes.push({ kind: "circle", center, radius: 3, fill: "text-interactive" });
+      points = [];
+    }
+    for (let i = 0; i < hours.length; i++) {
+      const b = hours[i];
+      if (!b.count) {
+        flush();
+        continue;
+      }
+      const bar = Math.min(stride * (candles ? 0.42 : 0.64), 52);
+      const color = b.close >= b.open ? "status-success" : "status-danger";
+      if (line) {
+        points.push([x(i), y(b.avg)]);
+      } else if (candles) {
+        stroke([x(i), y(b.low)], [x(i), y(b.high)], color, 1.6);
+        const top = y(Math.max(b.open, b.close));
+        const size = Math.abs(y(b.close) - y(b.open));
+        shapes.push({ kind: "rect", rect: [x(i) - bar / 2, top - (size < 2 ? 1 : 0), bar, Math.max(2, size)], fill: color });
+      } else {
+        const top = y(values[i]);
+        shapes.push({ kind: "rect", rect: [x(i) - bar / 2, top, bar, Math.max(1, y(0) - top)],
+          radius: 2, fill: i === index ? "text-interactive" : volume ? "status-info" : "accent" });
+      }
+      if (!spark && !volume && i >= 2 && hours[i - 1].count && hours[i - 2].count) {
+        const a = hours[i - 2], m = hours[i - 1];
+        const avg = (a.tokens + m.tokens + b.tokens) * 1000 / (a.ms + m.ms + b.ms);
+        if (previousTrend?.i === i - 1) {
+          trend.push([previousTrend.point, [x(i), y(avg)]]);
+        }
+        previousTrend = { i, point: [x(i), y(avg)] };
+      }
+    }
+    flush();
+    for (const [a, b] of trend) stroke(a, b, "status-warning", 1.8);
+    if (index != null) {
+      stroke([x(index), 0], [x(index), height], "text-muted", 1, [3, 3]);
+      if (hours[index].count) {
+        const pos = y(values[index]);
+        stroke([0, pos], [width, pos], "text-muted", 1, [3, 3]);
+        shapes.push({ kind: "circle", center: [x(index), pos], radius: 4, fill: "text-chrome", stroke: "surface-1", strokeWidth: 1.5 });
+      }
+    }
+    function hit(e) {
+      if (e.inside === false || !Number.isFinite(e.nx) || e.nx < 0 || e.nx > 1) return null;
+      return Math.min(hours.length - 1, Math.floor(e.nx * hours.length));
+    }
+    function select(i) {
+      if (i === (hover?.scope === scope ? hover.index : null)) return;
+      hover = i == null ? null : { scope, index: i };
+      chartChanged.Fire();
+    }
+    const canvas = ui.canvas({
+      key: "tps-history-chart", w: "full", h: height, viewBox: [width, height], shapes,
+      cursor: "pointer", help: I18n.T("chart.inspect"),
+      onPointerMove: view.Handler((e) => select(hit(e))),
+      onHover: view.Handler((e) => { if (!e.entered) select(null); }),
+      onPointerDown: view.Handler((e) => {
+        const i = hit(e);
+        if (i == null) return;
+        select(null);
+        Dialog.Open("interval", { start: hours[i].start, end: hours[i].end });
+      }),
+    });
+    const axis = (v) => I18n.Number(v, { maxFraction: 2 });
+    return ui.col({ w: "full", gap: 5 }, [
+      ui.row({ w: "full", gap: 8 }, [
+        ui.col({ grow: 1, minW: 0 }, [canvas]),
+        !spark && ui.col({ h: height, justify: "between", align: "end" },
+          [max, max / 2, 0].map((v) => ui.text(axis(v), MICRO))),
+      ].filter(Boolean)),
+      ui.row({ w: "full", justify: "between", align: "center" }, [
+        ui.text(hours[0].hour, MICRO),
+        trend.length > 0 && ui.text(I18n.T("chart.trend"), { ...MICRO, color: "status-warning" }),
+        ui.text(hours[hours.length - 1].hour, MICRO),
+      ].filter(Boolean)),
+    ]);
+  }
+
+  function chartView(view, hours, type) {
+    const scope = `${hours[0].start}:${hours.length}:${type}`;
+    const index = hover?.scope === scope ? hover.index : null;
+    const point = hours[index];
+    const active = hours.filter((b) => b.count);
+    const tokens = point ? point.tokens : active.reduce((sum, b) => sum + b.tokens, 0);
+    const ms = point ? point.ms : active.reduce((sum, b) => sum + b.ms, 0);
+    const volume = type === "volume";
+    const value = !ms ? I18n.T("value.none") : volume
+      ? `${I18n.Number(tokens)} ${I18n.T("chart.tokens")}` : rate(tokens * 1000 / ms);
+    const legend = [
+      ui.text(point ? point.hour : I18n.T(volume ? "chart.total" : "chart.average"), SUB),
+      ui.text(value, { ...LINE, weight: "medium", tabular: true }),
+    ];
+    if (point) {
+      legend.push(ui.text(steps(point.count), MICRO));
+    } else if (!volume && active.length >= 2) {
+      const change = (active[active.length - 1].avg / active[0].avg - 1) * 100;
+      const delta = I18n.Number(change, { maxFraction: 1 });
+      legend.push(ui.text(`${change > 0 ? "+" : ""}${delta}%`, {
+        ...SUB, tabular: true, help: I18n.T("chart.changeHelp"),
+        color: change > 0 ? "status-success" : "text-muted",
+      }));
+    }
+    legend.push(ui.box({ grow: 1 }), ui.button({
+      key: "tps-interval-details", text: I18n.T("chart.details"), size: "small", variant: "ghost",
+      help: I18n.T("chart.period"),
+      onPress: view.Handler(() => Dialog.Open("interval", { start: hours[0].start, end: hours[hours.length - 1].end })),
+    }));
     return ui.col({
-      w: "full", px: 10, pt: 8, pb: 5, gap: 4, radius: 6,
+      w: "full", px: 12, pt: 6, pb: 8, gap: 7, radius: 6,
       fill: "surface-1", border: "border-weak", borderWidth: 0.5,
     }, [
-      ui.chart({
-        key: "tps-history-chart",
-        kind,
-        labels: hours.map(() => ""),
-        series: [{ name: I18n.T(volume ? "chart.tokens" : "chart.tokPerSecond"), values }],
-        h: type === "sparkline" ? 56 : 120,
-        height: type === "sparkline" ? 56 : 120,
-        w: "full",
-        help: I18n.T(volume ? "chart.volumeHelp" : "chart.rateHelp"),
-      }),
-      ui.row({ w: "full", justify: "between" }, [
-        ui.text(hours[0].hour, MICRO), ui.text(hours[hours.length - 1].hour, MICRO),
-      ]),
+      ui.row({ w: "full", h: 26, align: "center", gap: 7 }, legend),
+      plot(view, hours, type, scope, index),
     ]);
   }
 
@@ -1053,8 +1362,9 @@ module.exports = plugin.defineWindow((ctx) => {
     return ui.row({
       key: `tps-chart-${mode}`,
       role: "button",
-      h: 18,
-      px: 4,
+      h: 24,
+      px: 5,
+      fill: active ? "surface-1" : undefined,
       align: "center",
       radius: 3,
       hover: "surface-hover",
@@ -1067,15 +1377,15 @@ module.exports = plugin.defineWindow((ctx) => {
         weight: active ? "medium" : "regular",
         lineHeight: 14,
         color: active ? "text-muted" : "text-faint",
-        opacity: active ? 0.92 : 0.48,
+        opacity: active ? 1 : 0.9,
         noWrap: true,
       }),
     ]);
   }
 
   function chartHeader(view, cur) {
-    return ui.row({ w: "full", h: 20, align: "center", justify: "between" }, [
-      ui.text(I18n.T(`chart.title.${cur.chartType}`), { ...SUB, color: "text-muted" }),
+    return ui.row({ w: "full", h: 24, align: "center", justify: "between" }, [
+      ui.text(I18n.T(`chart.title.${cur.chartType}`), { ...SUB, shrink: true, minW: 0, truncate: true }),
       ui.row({ gap: 2 }, CHART_OPTIONS.map((mode) =>
         chartModeButton(view, mode, I18n.T(`settings.chart.${mode}`), cur.chartType === mode))),
     ]);
@@ -1096,6 +1406,7 @@ module.exports = plugin.defineWindow((ctx) => {
     }
     if (!ok) return;
     samples.Set([]);
+    averages.Set([]);
     changed.Fire();
   }
 
@@ -1197,16 +1508,7 @@ module.exports = plugin.defineWindow((ctx) => {
               title: I18n.T("settings.window.title"),
               description: I18n.T("settings.window.description"),
             },
-            ui.segmented({
-              key: "tps-history-window-segmented",
-              items: WINDOW_OPTIONS.map((h) => ({ id: String(h), label: I18n.T("settings.window.hours", { count: h }) })),
-              value: String(cur.windowHours),
-              showLabels: true,
-              onChange: view.Handler((event) => {
-                const hours = Number(event.value);
-                if (WINDOW_OPTIONS.includes(hours)) updateSettings({ windowHours: hours });
-              }),
-            }),
+            windowControl(view, cur, "tps-history-window-segmented"),
           ),
           ui.settingsRow(
             {
@@ -1229,6 +1531,18 @@ module.exports = plugin.defineWindow((ctx) => {
     );
   }
 
+  function windowControl(view, cur, key) {
+    return ui.segmented({
+      key, label: I18n.T("settings.window.title"),
+      items: WINDOW_OPTIONS.map((h) => ({ id: String(h), label: I18n.T("settings.window.hours", { count: h }) })),
+      value: String(cur.windowHours), showLabels: true,
+      onChange: view.Handler((event) => {
+        const hours = Number(event.value);
+        if (WINDOW_OPTIONS.includes(hours)) updateSettings({ windowHours: hours });
+      }),
+    });
+  }
+
   function panelConfig(view, cur) {
     function row(label, control) {
       return ui.row(
@@ -1240,11 +1554,7 @@ module.exports = plugin.defineWindow((ctx) => {
       );
     }
     const divider = () => ui.box({ w: "full", h: 0.5, fill: "border-weak" });
-    return ui.col({ w: "full", gap: 4 }, [
-      ui.row({ w: "full", h: 20, align: "center", justify: "between" }, [
-        ui.text(I18n.T("panel.config"), SUB),
-        ui.text(I18n.T("panel.configHint"), MICRO),
-      ]),
+    return disclosure(view, "config", I18n.T("panel.configHint"), () =>
       ui.col({ ...CARD, pad: 0.5 }, [
         row(I18n.T("settings.inline.title"), ui.switch({
           key: "tps-history-panel-inline",
@@ -1285,17 +1595,6 @@ module.exports = plugin.defineWindow((ctx) => {
           }),
         })),
         divider(),
-        row(I18n.T("settings.window.title"), ui.segmented({
-          key: "tps-history-panel-window",
-          items: WINDOW_OPTIONS.map((h) => ({ id: String(h), label: I18n.T("settings.window.hours", { count: h }) })),
-          value: String(cur.windowHours),
-          showLabels: true,
-          onChange: view.Handler((event) => {
-            const hours = Number(event.value);
-            if (WINDOW_OPTIONS.includes(hours)) updateSettings({ windowHours: hours });
-          }),
-        })),
-        divider(),
         row(I18n.T("settings.clear.title"), ui.button({
           key: "tps-history-clear",
           text: I18n.T("settings.clear.action"),
@@ -1306,7 +1605,7 @@ module.exports = plugin.defineWindow((ctx) => {
           }),
         })),
       ]),
-    ]);
+    );
   }
 
   function register() {
@@ -1319,7 +1618,7 @@ module.exports = plugin.defineWindow((ctx) => {
         id: "live-tps",
         at: "session.message.footer",
         render: (view, props) => {
-          if (!props || !props.sessionId || props.completed) return null;
+          if (!props || !props.sessionId || props.completed || !getSettings().inline) return null;
           const active = activeServerKey();
           return view.Memo(
             "tps-history-inline",
@@ -1331,19 +1630,18 @@ module.exports = plugin.defineWindow((ctx) => {
               const base = I18n.T("inline.estimate", { value: rate(summary.current) });
               if (curSettings.minimal) {
                 return ui.row({
-                  pin: { top: -29, right: 0 },
+                  pin: { top: -29, left: 68 },
                   role: "button",
                   label: base,
                   cursor: "pointer",
-                  px: 6, py: 1, radius: 4,
+                  px: 6, radius: 4,
                   hover: "surface-hover", hoverTransition: "instant",
                   help: I18n.T("inline.minimalHelp"),
                   onPress: view.Handler(() => Layout.OpenPanel("main")),
                 }, [
-                  ui.text(base, { ...MICRO, color: "text-weaker", mono: true, tabular: true, noWrap: true }),
+                  ui.text(base, { ...LINE, color: "text-weak", tabular: true, noWrap: true }),
                 ]);
               }
-              if (!curSettings.inline) return null;
               const label = summary.subagents > 0
                 ? `${base} · ${I18n.T("inline.subagents", { count: summary.subagents })}`
                 : base;
@@ -1356,6 +1654,10 @@ module.exports = plugin.defineWindow((ctx) => {
         },
       }),
     );
+    registrations.push(ctx.AddDialog({
+      id: "interval", title: I18n.T("chart.details"), size: "normal", render: intervalDialog,
+    }));
+    mountToolbar();
     registrations.push(ctx.AddComposerPill({ id: "speed", order: 100, show: pillView, renderMenu: pillMenu }));
     registrations.push(ctx.AddComposerPill({ id: "subagents", order: 99, show: subagentPillView, renderMenu: subagentPillMenu }));
     registrations.push(
@@ -1373,7 +1675,7 @@ module.exports = plugin.defineWindow((ctx) => {
           const active = activeServerKey();
           return view.Memo(
             "tps-history-panel",
-            `${active}:${sid}:${compact}:${mobile}:${changed.Version()}:${samples.Version()}:${settings.Version()}:${I18n.Locale().id}`,
+            `${active}:${sid}:${compact}:${mobile}:${chartChanged.Version()}:${changed.Version()}:${samples.Version()}:${settings.Version()}:${I18n.Locale().id}`,
             () => {
               const curSettings = getSettings();
               const summary = liveSummary(sid);
@@ -1394,29 +1696,33 @@ module.exports = plugin.defineWindow((ctx) => {
                 }));
               }
               const body = [ui.row({ w: "full", align: "center", gap: 7 }, header)];
+              body.push(ui.row({ w: "full", align: "center", justify: "between", gap: 6 }, [
+                ui.text(I18n.T("settings.window.title"), { ...SUB, shrink: true, minW: 0, truncate: true }),
+                windowControl(view, curSettings, "tps-history-panel-window"),
+              ]));
               if (!all.count) {
                 body.push(ui.col({ ...CARD, py: 32, px: 16, center: true, gap: 4 }, [
                   ui.text(I18n.T("panel.emptyTitle"), { ...LINE, weight: "medium" }),
                   ui.text(I18n.T("panel.emptyBody"), SUB),
                 ]));
               } else {
-                body.push(chartHeader(view, curSettings), chartView(hours, curSettings.chartType));
-                body.push(section(I18n.T("panel.history"), I18n.T("panel.historyHint", { max: I18n.Number(MAX_SAMPLES) }), [
+                body.push(chartHeader(view, curSettings), chartView(view, hours, curSettings.chartType));
+                body.push(disclosure(view, "history", I18n.T("panel.historyHint", { max: I18n.Number(MAX_SAMPLES) }), () => section([
                   [I18n.T("panel.lastHour"), rate(recent.avg), steps(recent.count)],
                   [I18n.T("panel.peak"), rate(all.peak), I18n.T("panel.peakDetail")],
                   [I18n.T("panel.tokens"), I18n.Number(all.tokens)],
-                ]));
+                ])));
                 if (models.length) {
-                  body.push(section(I18n.T("panel.models"), I18n.T("panel.hoursHint", { count: curSettings.windowHours }), models.map((m) => [
+                  body.push(disclosure(view, "models", I18n.T("panel.hoursHint", { count: curSettings.windowHours }), () => section(models.map((m) => [
                     modelLabel(m.model),
                     rate(m.avg),
                     compact ? steps(m.count) : I18n.T("panel.rowDetail", { steps: steps(m.count), tokens: I18n.Number(m.tokens) }),
-                  ])));
+                  ]))));
                 }
                 if (active.length) {
-                  body.push(section(I18n.T("panel.hourly"), I18n.T("panel.hoursHint", { count: curSettings.windowHours }), active.map((b) => [
+                  body.push(disclosure(view, "hourly", I18n.T("panel.hoursHint", { count: curSettings.windowHours }), () => section(active.map((b) => [
                     b.hour, rate(b.avg), compact ? steps(b.count) : I18n.T("panel.rowDetail", { steps: steps(b.count), tokens: I18n.Number(b.tokens) }),
-                  ])));
+                  ]))));
                 } else {
                   body.push(ui.text(I18n.T("panel.windowEmpty"), { ...SUB, color: "text-weaker", px: 2 }));
                 }
@@ -1514,11 +1820,14 @@ module.exports = plugin.defineWindow((ctx) => {
   I18n.Changed.Connect(() => register());
 
   const clock = setInterval(() => {
-    if (readHistory().length) changed.Fire();
+    if (readHistory().length || Composer.Model()?.providerId === "opencode-go") changed.Fire();
   }, 60000);
 
   ctx.Disposing.Connect(() => {
     clearInterval(clock);
+    toolbarTarget = null;
+    toolbarSlot.Withdraw();
+    toolbarSlot = null;
     if (redrawTimer) clearTimeout(redrawTimer);
     for (const s of live.values()) clearTimeout(s.timer);
     live.clear();

@@ -48,7 +48,9 @@ function makeUi() {
     button: (props) => node("button", props, []),
     switch: (props) => node("switch", props, []),
     segmented: (props) => node("segmented", props, []),
-    chart: (props) => node("chart", props, []),
+    collapsible: (props, children) => node("collapsible", props, [props.title, props.badge, ...children]),
+    canvas: (props) => node("canvas", props, []),
+    dialogHeader: (props) => node("dialogHeader", props, [props.title, props.description]),
     settingsRow: (props, control) => node("settingsRow", props, [control].filter(Boolean)),
     settingsList: (props, rows) => node("settingsList", props, rows || []),
   };
@@ -166,6 +168,7 @@ function createHarness(shared = {}) {
   const signals = [];
   const slots = [];
   const pills = [];
+  const dialogs = [];
   const panels = [];
   const commands = [];
   const settingsPages = [];
@@ -212,11 +215,13 @@ function createHarness(shared = {}) {
           },
           EncodeUri: (text) => encodeURIComponent(text),
           IsLive: () => true,
+          Resource: shared.resource,
         };
       }
       if (name === "Servers") {
         return { Current: () => activeServer, Changed: serversChanged };
       }
+      if (name === "Composer") return { Model: () => shared.model, Directory: () => "/demo project" };
       if (name === "Sessions") {
         return {
           List: (options) => {
@@ -243,6 +248,7 @@ function createHarness(shared = {}) {
       }
       if (name === "Dialog") {
         return {
+          Open: (id, data) => dialogCalls.push({ id, data }),
           ConfirmAsync: async (options) => {
             dialogCalls.push(options);
             return dialogAnswer;
@@ -258,6 +264,7 @@ function createHarness(shared = {}) {
     },
     AddSlot: (spec) => contribution(slots, spec),
     AddComposerPill: (spec) => contribution(pills, spec),
+    AddDialog: (spec) => contribution(dialogs, spec),
     AddPanel: (spec) => contribution(panels, spec),
     AddCommand: (spec) => contribution(commands, spec),
     AddSettingsPage: (spec) => contribution(settingsPages, spec),
@@ -284,6 +291,7 @@ function createHarness(shared = {}) {
     subs,
     slots,
     pills,
+    dialogs,
     panels,
     commands,
     settingsPages,
@@ -313,6 +321,18 @@ function createHarness(shared = {}) {
       subs.length = 0;
     },
   };
+}
+
+function withInline(h) {
+  const settings = h.stores.get("settings");
+  settings.Set({ ...settings.Get(), inline: true });
+  return h;
+}
+
+function classic(h) {
+  const settings = h.stores.get("settings");
+  settings.Set({ ...settings.Get(), inline: true, pill: true, minimal: false });
+  return h;
 }
 
 function collectText(node, out = []) {
@@ -449,7 +469,7 @@ test("metadata, manifest and locale catalogs are consistent", () => {
 
 test("registers slot, pill, panel, command, settings page and keyboard shortcut", () => {
   const h = createHarness();
-  assert.equal(h.slots.length, 1);
+  assert.equal(h.slots.length, 2);
   assert.equal(h.slots[0].at, "session.message.footer");
   assert.equal(h.pills.length, 2);
   assert.deepEqual(h.pills.map((pill) => pill.id), ["speed", "subagents"]);
@@ -479,7 +499,7 @@ test("registers slot, pill, panel, command, settings page and keyboard shortcut"
 test("re-registers localized titles and formats numbers per locale", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
-  const h = createHarness();
+  const h = classic(createHarness());
   h.i18n.setLocale("es");
   assert.equal(h.panels[0].title, "Velocidad");
   assert.equal(h.commands[0].title, "Mostrar u ocultar el panel Velocidad");
@@ -504,7 +524,7 @@ test("re-registers localized titles and formats numbers per locale", (t) => {
 test("shows a live estimate, throttles redraws, expires when stale and falls back", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
-  const h = createHarness();
+  const h = classic(createHarness());
   const slot = h.slots[0];
   const pill = h.pills[0];
   const sessions = { sessionId: "ses_1", messageId: "msg_1" };
@@ -573,7 +593,7 @@ test("shows a live estimate, throttles redraws, expires when stale and falls bac
 test("uses a rolling two-second window so slowdowns show up immediately", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
-  const h = createHarness();
+  const h = withInline(createHarness());
   startStep(h, { started: T0 });
   t.mock.timers.tick(1000);
   firstToken(h, { ts: T0 + 1000 });
@@ -598,7 +618,7 @@ test("uses a rolling two-second window so slowdowns show up immediately", (t) =>
 test("records exact weighted samples and uses hidden-reasoning / burst rules", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
-  const h = createHarness();
+  const h = classic(createHarness());
   const slot = h.slots[0];
   const panel = h.panels[0];
   const samples = h.stores.get("samples");
@@ -730,7 +750,7 @@ test("two windows sharing a store record a step once", (t) => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
   const shared = {};
   const a = createHarness(shared);
-  const b = createHarness(shared);
+  const b = classic(createHarness(shared));
   assert.equal(a.stores, b.stores);
   assert.equal(a.memories, b.memories);
   for (const h of [a, b]) {
@@ -744,6 +764,7 @@ test("two windows sharing a store record a step once", (t) => {
   const samples = a.stores.get("samples");
   assert.equal(samples.Get().length, 1);
   assert.equal(b.stores.get("samples").Get().length, 1);
+  assert.equal(b.stores.get("averages").Get()[0].tokens, 50);
   const pill = b.pills[0].show({ sessionId: "ses_1" });
   assert.equal(norm(pill.label), "~125.0 tok/s");
   const sharedMenu = menuText(b, 0, "ses_1");
@@ -870,9 +891,9 @@ test("settings page updates inline, pill and window options", (t) => {
   streamed(h, { ts: T0 + 1000 });
   ended(h, { output: 100, reasoning: 0 });
   tree = h.panels[0].render(h.view, { sessionId: "ses_1", width: 440, placement: "side" });
-  const chart = findNodes(tree, (node) => node.type === "chart")[0];
+  const chart = findNodes(tree, (node) => node.type === "canvas")[0];
   assert.ok(chart);
-  assert.equal(chart.props.kind, "line");
+  assert.ok(chart.props.shapes.some((s) => s.kind === "circle"));
   h.dispose();
 });
 
@@ -985,7 +1006,7 @@ test("keeps trackers for different servers apart and records while another serve
 test("bounds concurrent active-session trackers and drops only the evicted step", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
-  const h = createHarness();
+  const h = withInline(createHarness());
   // Give ses_0 a complete, valid prologue so it would record if it survived eviction.
   startStep(h, { started: T0, sessionID: "ses_0", msg: "msg_0" });
   t.mock.timers.tick(500);
@@ -1033,7 +1054,8 @@ test("disambiguates repeated local hours across DST fall-back", (t) => {
     }
     samples.Set(seeded);
     const tree = h.panels[0].render(h.view, { sessionId: "ses_1", width: 440, placement: "side", height: 600 });
-    const labels = findNodes(tree, (node) =>
+    const hourly = findNodes(tree, (n) => n.props?.key === "tps-section-hourly")[0];
+      const labels = findNodes(hourly, (node) =>
       node.type === "row" &&
       node.children.length === 3 &&
       node.children[0].type === "text" &&
@@ -1052,7 +1074,7 @@ test("disambiguates repeated local hours across DST fall-back", (t) => {
 test("ignores malformed events and strips unsafe model text", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
-  const h = createHarness();
+  const h = withInline(createHarness());
   const slot = h.slots[0];
 
   h.emit("session.step.started", { sessionID: 42, assistantMessageID: "msg_1" });
@@ -1067,7 +1089,7 @@ test("ignores malformed events and strips unsafe model text", (t) => {
   firstToken(h, { ts: T0 + 200 });
   t.mock.timers.tick(400);
   h.emit("session.text.delta", { sessionID: "ses_1", assistantMessageID: "msg_1", delta: "12345678" });
-  assert.equal(slot.render(h.view, { sessionId: "ses_1", messageId: "msg_1", completed: false }).children[0], "~5 tok/s");
+  assert.deepEqual(collectText(slot.render(h.view, { sessionId: "ses_1", messageId: "msg_1", completed: false })), ["~5 tok/s"]);
   t.mock.timers.tick(100);
   streamed(h, { ts: T0 + 700 });
   ended(h, { output: 50, reasoning: 0 });
@@ -1081,7 +1103,7 @@ test("ignores malformed events and strips unsafe model text", (t) => {
 test("includes subagent live speed and history by default", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
-  const h = createHarness();
+  const h = classic(createHarness());
   const rootSlot = h.slots[0];
   const rootPill = h.pills[0];
   const panel = h.panels[0];
@@ -1150,7 +1172,7 @@ test("includes subagent live speed and history by default", (t) => {
 test("excludes subagents from live speed and history when the setting is off", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
-  const h = createHarness();
+  const h = classic(createHarness());
   const settings = h.stores.get("settings");
   const subModel = { providerID: "opencode-go", id: "deepseek-v4.1-flash" };
   h.emit("session.created", { sessionID: "sub_off", parentID: "ses_1" });
@@ -1203,7 +1225,7 @@ test("excludes subagents from live speed and history when the setting is off", (
 test("re-arms stale expiry after a slow first token and resumed streaming", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
-  const h = createHarness();
+  const h = withInline(createHarness());
   const slot = h.slots[0];
   startStep(h, { started: T0 });
   t.mock.timers.tick(6000);
@@ -1263,7 +1285,8 @@ test("labels 48-hour windows with the date and keeps all 48 buckets distinct", (
   }
   h.stores.get("samples").Set(seeded);
   const panel = h.panels[0].render(h.view, { sessionId: "ses_1", width: 440, placement: "side", height: 600 });
-  const labels = findNodes(panel, (node) =>
+  const hourly = findNodes(panel, (n) => n.props?.key === "tps-section-hourly")[0];
+    const labels = findNodes(hourly, (node) =>
     node.type === "row" &&
     node.children.length === 3 &&
     node.children[0].type === "text" &&
@@ -1288,7 +1311,8 @@ test("aligns hourly buckets to fractional-offset local time zones", async (t) =>
           { t: T0, tokens: 100, ms: 1000, model: "openai/gpt-6.3-astra", id: "tz1" },
         ]);
         const tree = h.panels[0].render(h.view, { sessionId: "ses_1", width: 440, placement: "side", height: 600 });
-        const labels = findNodes(tree, (node) =>
+        const hourly = findNodes(tree, (n) => n.props?.key === "tps-section-hourly")[0];
+          const labels = findNodes(hourly, (node) =>
           node.type === "row" &&
           node.children.length === 3 &&
           node.children[0].type === "text" &&
@@ -1307,8 +1331,8 @@ test("aligns hourly buckets to fractional-offset local time zones", async (t) =>
 test("falls back to origin-scoped subscriptions when wildcard access is rejected", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
-  const h = createHarness({ rejectWildcard: true });
-  assert.equal(h.slots.length, 1);
+  const h = withInline(createHarness({ rejectWildcard: true }));
+  assert.equal(h.slots.length, 2);
   assert.equal(h.panels.length, 1);
   assert.ok(h.subs.length > 0);
   assert.ok(h.subs.every((sub) => sub.options === undefined));
@@ -1327,7 +1351,7 @@ test("falls back to origin-scoped subscriptions when wildcard access is rejected
 test("does not show live state from another server with the same session id", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
-  const h = createHarness();
+  const h = withInline(createHarness());
   h.setActiveServer("srvA");
   h.emit("session.created", { sessionID: "ses_same", parentID: "parent_1" }, { serverId: "srvB" });
   startStep(h, { started: T0, sessionID: "ses_same", msg: "msg_b", serverId: "srvB" });
@@ -1343,7 +1367,7 @@ test("does not show live state from another server with the same session id", (t
 test("withdraws every contribution and stops timers on dispose", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
-  const h = createHarness();
+  const h = withInline(createHarness());
   startStep(h, { started: T0 });
   t.mock.timers.tick(500);
   firstToken(h, { ts: T0 + 500 });
@@ -1356,7 +1380,7 @@ test("withdraws every contribution and stops timers on dispose", (t) => {
   assert.equal(h.panels.length, 0);
   assert.equal(h.commands.length, 0);
   assert.equal(h.settingsPages.length, 0);
-  assert.deepEqual(new Set(h.withdrawing), new Set(["live-tps", "speed", "subagents", "main", "toggle", "settings"]));
+  assert.deepEqual(new Set(h.withdrawing), new Set(["live-tps", "session-average", "interval", "speed", "subagents", "main", "toggle", "settings"]));
   t.mock.timers.tick(2 * HOUR);
   assert.equal(h.subs.length, 0);
 });
@@ -1364,7 +1388,7 @@ test("withdraws every contribution and stops timers on dispose", (t) => {
 test("remote-origin fallback lists existing descendants without session.created", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
-  const h = createHarness({ rejectWildcard: true });
+  const h = classic(createHarness({ rejectWildcard: true }));
   h.addSession({ id: "existing_child", parentId: "ses_root", serverId: "local", title: "Existing" });
   startStep(h, { started: T0, sessionID: "existing_child", msg: "existing_msg", model: { providerID: "openai", id: "gpt-6.3-astra" } });
   t.mock.timers.tick(1000);
@@ -1384,7 +1408,7 @@ test("remote-origin fallback lists existing descendants without session.created"
 test("streaming descendants win over 128 inactive siblings in large families", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
-  const h = createHarness();
+  const h = classic(createHarness());
   for (let i = 0; i < 130; i++) {
     h.addSession({ id: `child_${i}`, parentId: "ses_root", serverId: "local" });
   }
@@ -1406,7 +1430,7 @@ test("streaming descendants win over 128 inactive siblings in large families", (
 test("invalidates memoized inline and panel views when the active server changes", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
-  const h = createHarness();
+  const h = withInline(createHarness());
   h.setActiveServer("srvA");
   startStep(h, { started: T0, sessionID: "ses_1", msg: "msg_a", serverId: "srvA" });
   t.mock.timers.tick(1000);
@@ -1440,7 +1464,7 @@ test("invalidates memoized inline and panel views when the active server changes
 test("keeps the main pill label fixed-width across speeds and locales", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
-  const h = createHarness();
+  const h = classic(createHarness());
   const labels = new Set();
   const visible = new Set();
   const widths = [];
@@ -1506,9 +1530,10 @@ test("pill menu shows the full model and last-hour average on wrapped lines", (t
 test("minimal view pins a clickable tok/s on the Working line and hides pills", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
-  const h = createHarness();
+  const h = withInline(createHarness());
   const settings = h.stores.get("settings");
-  settings.Set({ ...settings.Get(), minimal: true });
+  assert.equal(settings.Get().minimal, true);
+  assert.equal(settings.Get().pill, false);
   const subModel = { providerID: "opencode-go", id: "deepseek-v4.1-flash" };
   h.emit("session.created", { sessionID: "sub_m", parentID: "ses_1" });
 
@@ -1522,7 +1547,9 @@ test("minimal view pins a clickable tok/s on the Working line and hides pills", 
   assert.equal(h.pills[1].show({ sessionId: "ses_1" }), null);
   const node = h.slots[0].render(h.view, { sessionId: "ses_1", messageId: "root_msg", completed: false });
   assert.equal(node.type, "row");
-  assert.deepEqual(node.props.pin, { top: -29, right: 0 });
+  assert.deepEqual(node.props.pin, { top: -29, left: 68 });
+  assert.equal(node.children[0].props.lineHeight, 16);
+  assert.equal(node.children[0].props.size, 13);
   assert.equal(node.props.role, "button");
   assert.equal(node.props.cursor, "pointer");
   assert.deepEqual(collectText(node), ["~4 tok/s"]);
@@ -1537,7 +1564,7 @@ test("minimal view pins a clickable tok/s on the Working line and hides pills", 
   h.dispose();
 });
 
-test("switches the history chart between bars, line, sparkline and token volume", (t) => {
+test("switches the history chart between bars, line, candles, sparkline and token volume", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
   const h = createHarness();
@@ -1546,23 +1573,20 @@ test("switches the history chart between bars, line, sparkline and token volume"
     { t: T0 - 30 * 60000, tokens: 1200, ms: 60000, model: "openai/gpt-6.3-astra", id: "c1" },
     { t: T0 - 90 * 60000, tokens: 600, ms: 60000, model: "openai/gpt-6.3-astra", id: "c2" },
   ]);
-  const expected = {
-    bars: { kind: "bar", max: 20 },
-    line: { kind: "line", max: 20 },
-    sparkline: { kind: "sparkline", max: 20 },
-    volume: { kind: "bar", max: 1200 },
-  };
-  for (const [type, info] of Object.entries(expected)) {
+  for (const type of ["bars", "line", "candles", "sparkline", "volume"]) {
     settings.Set({ ...settings.Get(), chartType: type });
     const tree = h.panels[0].render(h.view, { sessionId: "ses_1", width: 440, placement: "side" });
-    const chart = findNodes(tree, (node) => node.type === "chart")[0];
+    const chart = findNodes(tree, (node) => node.type === "canvas")[0];
     assert.ok(chart, `chart missing for ${type}`);
-    assert.equal(chart.props.kind, info.kind);
-    assert.equal(chart.props.height, info.kind === "sparkline" ? 56 : 120);
-    assert.equal(chart.props.h, info.kind === "sparkline" ? 56 : 120);
-    assert.deepEqual(chart.props.labels, new Array(12).fill(""));
-    assert.equal(chart.props.series.length, 1);
-    assert.equal(Math.max(...chart.props.series[0].values), info.max);
+    assert.equal(chart.props.h, type === "sparkline" ? 60 : 156);
+    const marks = chart.props.shapes.filter((s) => s.kind === "rect" || s.kind === "circle");
+    assert.equal(marks.length, 2);
+    if (type === "line" || type === "sparkline") {
+      assert.ok(chart.props.shapes.some((s) => s.kind === "polyline"));
+    } else {
+      assert.ok(marks.every((s) => s.kind === "rect"));
+    }
+    if (type === "volume") assert.ok(collectText(tree).includes("1,800 tokens"));
   }
   h.dispose();
 });
@@ -1578,14 +1602,13 @@ test("places the chart controls above the chart and panel settings at the bottom
   const texts = collectText(tree);
   const joined = texts.join("\n");
   const chartHeaderIndex = texts.findIndex((text) => /^Bars$/.test(text));
-  const chartIndex = texts.indexOf("Hourly average") >= 0 ? 0 : 0;
   const historyIndex = texts.indexOf("Recorded history");
   const settingsIndex = texts.indexOf("Panel settings");
   assert.ok(chartHeaderIndex >= 0, "chart mode line missing");
   assert.ok(historyIndex > chartHeaderIndex, "history summary must be below the chart header");
   assert.ok(settingsIndex > historyIndex, "panel settings must be at the bottom");
   assert.match(joined, /Panel settings/);
-  const nodes = findNodes(tree, (node) => node.type === "chart");
+  const nodes = findNodes(tree, (node) => node.type === "canvas");
   assert.equal(nodes.length, 1);
   const modeRow = findNodes(tree, (node) => node.type === "row" && node.props.key === "tps-chart-bars")[0];
   assert.ok(modeRow);
@@ -1593,18 +1616,18 @@ test("places the chart controls above the chart and panel settings at the bottom
   findNodes(tree, (node) => node.type === "row" && node.props.key === "tps-chart-line")[0].props.onPress();
   assert.equal(h.stores.get("settings").Get().chartType, "line");
   const nextTree = h.panels[0].render(h.view, { sessionId: "ses_1", width: 440, placement: "side" });
-  assert.equal(findNodes(nextTree, (node) => node.type === "chart")[0].props.kind, "line");
+  assert.ok(findNodes(nextTree, (node) => node.type === "canvas")[0].props.shapes.some((s) => s.kind === "circle"));
   findNodes(nextTree, (node) => node.type === "row" && node.props.key === "tps-chart-volume")[0].props.onPress();
   assert.equal(h.stores.get("settings").Get().chartType, "volume");
   const volumeTree = h.panels[0].render(h.view, { sessionId: "ses_1", width: 440, placement: "side" });
-  assert.equal(Math.max(...findNodes(volumeTree, (node) => node.type === "chart")[0].props.series[0].values), 1200);
+  assert.ok(collectText(volumeTree).includes("1,200 tokens"));
   h.dispose();
 });
 
 test("failed steps clear live state and do not enter history", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
-  const h = createHarness();
+  const h = withInline(createHarness());
   startStep(h, { started: T0, msg: "msg_fail" });
   t.mock.timers.tick(200);
   firstToken(h, { ts: T0 + 200, msg: "msg_fail" });
@@ -1614,5 +1637,224 @@ test("failed steps clear live state and do not enter history", (t) => {
   h.emit("session.step.failed", { sessionID: "ses_1", assistantMessageID: "msg_fail" });
   assert.equal(h.slots[0].render(h.view, { sessionId: "ses_1", messageId: "msg_fail", completed: false }), null);
   assert.deepEqual(h.stores.get("samples").Get(), []);
+  h.dispose();
+});
+
+
+function finishStep(h, t, opts, output, ms) {
+  startStep(h, opts);
+  t.mock.timers.tick(100);
+  firstToken(h, opts);
+  t.mock.timers.tick(ms);
+  streamed(h, opts);
+  ended(h, { output, reasoning: 0 }, opts);
+}
+
+test("toolbar keeps a weighted session average through idle time, rotation and reload", (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: makeT0() });
+  const shared = {};
+  const h = createHarness(shared);
+  const slot = h.slots[1];
+  assert.equal(slot.at, "composer.toolbar");
+  const show = (sessionId = "ses_1", server) => slot.render(h.view, { sessionId, server });
+  assert.equal(slot.render(h.view, {}), null);
+  assert.equal(show(), null);
+  finishStep(h, t, {}, 100, 1000);
+  const first = show();
+  assert.deepEqual(collectText(first), ["100 tok/s"]);
+  assert.equal(show("ses_1", "sidecar"), first);
+  first.props.onPress();
+  assert.deepEqual(h.opened, ["main"]);
+  t.mock.timers.tick(72 * 3600000);
+  h.stores.get("samples").Set([]);
+  assert.equal(show(), first);
+  h.emit("session.created", { sessionID: "child", parentID: "ses_1" });
+  finishStep(h, t, { sessionID: "child", msg: "other" }, 80, 1000);
+  finishStep(h, t, { serverId: "remote", msg: "msg_1" }, 20, 1000);
+  assert.deepEqual(collectText(show("child")), ["80 tok/s"]);
+  assert.deepEqual(collectText(show("ses_1", "remote")), ["20 tok/s"]);
+  assert.deepEqual(collectText(show()), ["100 tok/s"]);
+  finishStep(h, t, { msg: "new" }, 60, 3000);
+  assert.deepEqual(collectText(show()), ["40 tok/s"]);
+  h.dispose();
+  const next = createHarness(shared);
+  assert.deepEqual(collectText(next.slots[1].render(next.view, { sessionId: "ses_1" })), ["40 tok/s"]);
+  next.dispose();
+});
+
+test("old defaults migrate and the panel can swap the toolbar for pills independently", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: makeT0() });
+  const h = createHarness();
+  h.stores.get("settings").Set({ pill: true, minimal: false, windowHours: 24 });
+  const props = { sessionId: "ses_1" };
+  const show = () => h.slots[1].render(h.view, props);
+  h.stores.get("averages").Set([{ key: "local:local", ms: 0, tokens: 10 }, null]);
+  assert.equal(show(), null);
+  finishStep(h, t, {}, 50, 1000);
+  assert.deepEqual(collectText(show()), ["50 tok/s"]);
+  assert.equal(h.pills[0].show(props), null);
+  const panel = h.panels[0].render(h.view, { ...props, width: 440, placement: "side" });
+  const toggle = findNodes(panel, (n) => n.props?.key === "tps-history-panel-pill")[0];
+  assert.equal(toggle.props.checked, false);
+  toggle.props.onChange({ checked: true });
+  assert.equal(show(), null);
+  assert.ok(h.pills[0].show(props));
+  assert.equal(h.stores.get("settings").Get().minimal, true);
+  assert.equal(h.stores.get("settings").Get().windowHours, 24);
+  toggle.props.onChange({ checked: false });
+  assert.deepEqual(collectText(show()), ["50 tok/s"]);
+  h.setDialogAnswer(true);
+  await findNodes(panel, (n) => n.props?.text === "Clear history")[0].props.onPress();
+  assert.equal(show(), null);
+  h.dispose();
+});
+
+test("chart range, weighted summary, hover and volume use the selected buckets", (t) => {
+  const now = makeT0();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now });
+  const h = createHarness();
+  h.stores.get("samples").Set([
+    { t: now - 4 * 3600000, tokens: 900, ms: 1000, model: "excluded" },
+    { t: now - 2 * 3600000, tokens: 20, ms: 1000, model: "one" },
+    { t: now, tokens: 120, ms: 3000, model: "two" },
+  ]);
+  const render = () => h.panels[0].render(h.view, { width: 340 });
+  const get = (key) => findNodes(render(), (n) => n.props?.key === key)[0].props;
+  get("tps-history-panel-window").onChange({ value: "3" });
+  const chart = () => get("tps-history-chart");
+  assert.equal(chart().shapes.filter((s) => s.kind === "rect").length, 2);
+  const text = () => collectText(render());
+  assert.ok(text().includes("35 tok/s"));
+  assert.ok(text().includes("+100%"));
+  assert.ok(!text().includes("excluded"));
+  chart().onPointerMove({ nx: 0.5 });
+  assert.ok(!text().includes("+100%"));
+  chart().onPointerMove({ nx: 0 });
+  assert.ok(text().includes("1 step"));
+  chart().onHover({ entered: false });
+  assert.ok(text().includes("+100%"));
+  get("tps-chart-volume").onPress();
+  assert.ok(text().includes("140 tokens"));
+  assert.ok(!text().includes("+100%"));
+  h.dispose();
+});
+
+test("folding all secondary sections persists without hiding the chart or its controls", () => {
+  const shared = {};
+  const h = createHarness(shared);
+  h.stores.get("samples").Set([{ t: Date.now(), tokens: 30, ms: 1000, model: "example" }]);
+  const render = (host) => host.panels[0].render(host.view, { width: 440 });
+  const sections = (host) => findNodes(render(host), (n) => n.type === "collapsible");
+  assert.equal(sections(h).length, 4);
+  for (const section of sections(h)) section.props.onToggle({ open: false });
+  h.dispose();
+  const next = createHarness(shared);
+  assert.ok(sections(next).every((n) => !n.props.open));
+  assert.equal(findNodes(render(next), (n) => n.type === "canvas").length, 1);
+  assert.equal(findNodes(render(next), (n) => n.type === "segmented").length, 1);
+  assert.equal(findNodes(render(next), (n) => n.type === "switch").length, 0);
+  sections(next)[3].props.onToggle({ open: true });
+  assert.equal(findNodes(render(next), (n) => n.type === "switch").length, 4);
+  assert.deepEqual(sections(next).map((n) => n.props.open), [false, false, false, true]);
+  next.dispose();
+});
+
+test("prompt switches between live and measured speeds, including tool pauses and failures", (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: makeT0() });
+  const h = createHarness();
+  const show = () => collectText(h.slots[1].render(h.view, { sessionId: "ses_1", server: "sidecar" }));
+  const stream = (msg) => {
+    startStep(h, { msg });
+    firstToken(h, { msg });
+    t.mock.timers.tick(500);
+    h.emit("session.text.delta", { sessionID: "ses_1", assistantMessageID: msg, delta: "abcdefgh" });
+  };
+  assert.deepEqual(show(), []);
+  stream("first");
+  assert.ok(h.withdrawing.includes("session-average"));
+  assert.equal(h.slots.length, 2);
+  const inline = () => h.slots[0].render(h.view, { sessionId: "ses_1", messageId: "first" });
+  assert.equal(inline(), null);
+  const page = h.settingsPages[0].render(h.view, {});
+  const toggle = findNodes(page, (n) => n.props?.key === "tps-history-inline-switch")[0];
+  assert.equal(toggle.props.checked, false);
+  toggle.props.onChange({ checked: true });
+  assert.deepEqual(collectText(inline()), ["~4 tok/s"]);
+  toggle.props.onChange({ checked: false });
+  assert.equal(inline(), null);
+  assert.deepEqual(show(), ["~4 tok/s"]);
+  streamed(h, { msg: "first" });
+  assert.deepEqual(show(), []);
+  ended(h, { output: 10, reasoning: 0 }, { msg: "first" });
+  assert.deepEqual(show(), ["20 tok/s"]);
+  stream("second");
+  assert.deepEqual(show(), ["~4 tok/s"]);
+  streamed(h, { msg: "second" });
+  t.mock.timers.tick(60000);
+  assert.deepEqual(show(), ["20 tok/s"]);
+  ended(h, { output: 30, reasoning: 0 }, { msg: "second" });
+  assert.deepEqual(show(), ["40 tok/s"]);
+  stream("third");
+  h.emit("session.step.failed", { sessionID: "ses_1", assistantMessageID: "third" });
+  assert.deepEqual(show(), ["40 tok/s"]);
+  h.dispose();
+});
+
+test("only the selected Go subscription shows verified unexpired usage before speed", (t) => {
+  const now = makeT0();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now });
+  const go = { rolling: { percent: 0, resetsAt: now + 60000 }, weekly: { percent: 81, resetsAt: now + 86400000 } };
+  let reads = 0;
+  const shared = {
+    model: { providerId: "openai" },
+    resource(path, version, items, options) {
+      assert.equal(path, "/api/experimental/usage/limits?location%5Bdirectory%5D=%2Fdemo%20project");
+      assert.equal(options.server, "local");
+      reads++;
+      return { status: "ready", json: { data: { go } } };
+    },
+  };
+  const h = createHarness(shared);
+  const show = () => collectText(h.slots[1].render(h.view, { sessionId: "ses_1" }));
+  finishStep(h, t, {}, 20, 1000);
+  assert.deepEqual(show(), ["20 tok/s"]);
+  assert.equal(reads, 0);
+  shared.model.providerId = "opencode-go";
+  assert.deepEqual(show(), ["5h 0% · 7d 81%", "20 tok/s"]);
+  go.weekly.percent = 101;
+  assert.deepEqual(show(), ["20 tok/s"]);
+  go.weekly.percent = 10;
+  t.mock.timers.tick(60001);
+  assert.deepEqual(show(), ["20 tok/s"]);
+  shared.model.providerId = "anthropic";
+  assert.deepEqual(show(), ["20 tok/s"]);
+  h.dispose();
+});
+
+test("chart clicks select hourly intervals and show chronological step statistics", (t) => {
+  const now = makeT0();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now });
+  const h = createHarness();
+  h.stores.get("samples").Set([20, 30, 10, 40].map((tokens, i) => ({
+    t: now - [2000, 1000, 3000, 4000][i], tokens, ms: 1000, model: "test-model",
+  })));
+  const panel = h.panels[0].render(h.view, { width: 440 });
+  const chart = findNodes(panel, (n) => n.type === "canvas")[0].props;
+  chart.onPointerDown({ nx: NaN });
+  assert.equal(h.dialogCalls.length, 0);
+  chart.onPointerDown({ nx: 1 });
+  const call = h.dialogCalls[0];
+  assert.equal(call.id, "interval");
+  assert.equal(call.data.end - call.data.start, 3600000);
+  const details = collectText(h.dialogs[0].render(h.view, call));
+  assert.ok(details.includes("40 / 30 tok/s"));
+  assert.ok(details.includes("10 / 40 tok/s"));
+  assert.ok(details.includes("25 tok/s"));
+  assert.ok(details.includes("40 tok/s"));
+  assert.ok(details.includes("test-model"));
+  chart.onPointerDown({ nx: 0 });
+  assert.ok(collectText(h.dialogs[0].render(h.view, h.dialogCalls[1])).includes("No samples in this window."));
+  findNodes(panel, (n) => n.props?.key === "tps-interval-details")[0].props.onPress();
+  assert.equal(h.dialogCalls[2].data.end - h.dialogCalls[2].data.start, 12 * 3600000);
   h.dispose();
 });

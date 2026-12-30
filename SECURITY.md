@@ -18,9 +18,10 @@ Do not open a public issue for security problems. You can expect an acknowledgem
 
 ## Scope and design
 
-This plugin is a local-only OpenCode Desktop GUI plugin:
+This plugin runs inside OpenCode Desktop:
 
-- no network access, telemetry, credentials or external dependencies;
+- no direct provider requests, telemetry, credentials or external dependencies;
+- when Go is selected, the host reads `/api/experimental/usage/limits` from the connected OpenCode server for the current directory. The plugin displays only valid, unexpired percentages and does not persist them;
 - no privileged capabilities declared in `gui/plugin.toml`;
 - no dynamic code evaluation, HTML injection or custom CSS;
 - all event payloads and persisted samples are validated, reconstructed from expected fields and bounded before use;

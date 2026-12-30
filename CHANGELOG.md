@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] — 2026-12-30
+
+### Added
+
+- **Prompt speed:** shows the live estimate with `~` during generation and the weighted session average without `~` between steps. The optional chat indicator beside **Thinking** is off by default, configurable from Settings and the panel, and aligned to Thinking's baseline.
+- **OpenCode Go quota:** shows valid, unexpired 5-hour and weekly usage percentages next to the prompt speed when a Go model is selected.
+- **Interactive Speed chart:** hourly candles with open/close and low/high ranges, three-hour moving average, crosshair inspection, range presets (3/6/12/24/48 h), token volume and a click-through dialog with weighted average, median, P95, extremes, tokens, measured time and per-model breakdown.
+- **Collapsible sections:** Recorded history, By model, Hourly average and Panel settings fold independently and remember their state; the primary chart stays visible.
+- **Session totals store** independent of the rotating global history, cleared by Clear history.
+
+### Changed
+
+- Composer pills remain available as an opt-in classic display, hidden by default.
+- Chart modes now include Candles alongside Bars, Line, Spark and Tokens; chart rendering uses native canvas shapes and a one-pass hourly grouping.
+- Updated all nine locale catalogs, screenshots, GIFs, README, AGENTS, CONTRIBUTING and SECURITY. Test suite expanded to 44 tests.
+
 ## [1.2.0] — 2026-12-30
 
 ### Added

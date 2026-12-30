@@ -5,8 +5,8 @@ Guidance for AI coding agents and contributors working on **TPS History**, an Op
 ## Project at a glance
 
 - Single window-half GUI plugin for OpenCode Desktop (native Rune app, GUI contract `1.22`, target OpenCode `2.7.0+`).
-- Shows live estimated `tok/s` in the chat, a fixed-width composer pill and an optional minimal inline indicator, plus a dedicated subagent composer pill and a persisted hourly throughput history panel styled like the built-in Context panel with switchable chart types.
-- No server part, no TUI part, no build step, no runtime dependencies, no network access, no privileged capabilities.
+- Default: prompt speed shows a live estimate with a tilde, then a stable session average. Thinking indicator and composer pills are opt-in.
+- No server part, TUI part, build step, runtime dependencies, direct provider calls or privileged capabilities.
 
 ## Commands
 
@@ -29,7 +29,7 @@ opencode-desktop --plugin-dir "$PWD/gui"
 ## Layout
 
 ```text
-gui/plugin.toml        # manifest: id tps-history, contract 1.22, global stores samples/settings
+gui/plugin.toml        # manifest: id tps-history, contract 1.22, global stores samples/settings/averages
 gui/init.js            # the whole window half: events, store, slot, pills, panel, command, settings page
 gui/locales/*.json     # flat catalogs: en, es, fr, de, it, nl, ja, zh, zht
 test/plugin.test.js    # Node test suite with a mocked @opencode/plugin + @opencode/ui host
@@ -54,18 +54,19 @@ assets/                # screenshots and GIFs embedded in README.md
 
 - Keep the native OpenCode Desktop look: only semantic color tokens (`text-weak`, `text-weaker`, `text-chrome`, `status-success`, `surface-1`, `bg-base`, `border-weak`, …) and `ui.*` host nodes; no hex colors, CSS injection, emojis, custom fonts or web-isms.
 - Match the built-in Context panel's typography/spacing (`LINE`, `SUB`, `MICRO`, `CARD`, 0.5 pt `border-weak` dividers, right-aligned tabular values, quiet `text-faint`/`text-weaker` hints).
-- Every option must be editable both in **Settings → TPS History** and in the Speed panel: general toggles/windows in the bottom **Panel settings** section, and the chart type in the selector line directly above the history chart; changes save immediately to the shared `settings` store and re-render via `changed.Fire()`.
+- Keep settings in Settings → TPS History and Speed. Range and chart style live above the chart; other controls go in Panel settings. Persist section visibility on toggle.
 - All user-visible strings go through `I18n.T` / `I18n.Number` / `I18n.Date` with keys present in **all nine** locale files and matching `{{placeholders}}`. `ja`, `zh` and `zht` omit `.one` plural forms and only define `.other`. Update every catalog when adding a key; the test suite enforces parity.
-- **Charts**: the history chart has four modes (`bars`, `line`, `sparkline`, `volume`). Keep the selector line (title + Bars/Line/Spark/Tokens buttons) directly above the chart, then recorded history, models and hourly rows, with **Panel settings** and Clear history at the bottom. Use native `ui.chart` with both `height` and layout `h` (the widget reads `height`, default 180, which overflows the card), and pass empty labels while showing only start/end hour captions below the chart.
+- **Charts**: range and mode controls above the always-visible `ui.canvas` plot. Use normalized x coordinates for pointer selection. The interval dialog reads measured steps in [start, end). Keep secondary sections collapsible and hover transient.
 - **Fixed-width composer pills**: `fixedRate` must keep the speed pill a constant pixel width. It isolates glyphs with zero-width separators (`\u200b`), pads the integer with NBSP, computes the width deficit from calibrated Inter metrics (`DIGIT_W`, `BLANK_W`, `PAD_TARGET`) and appends invisible pad spaces from `PAD_SPACES` after `tok/s`. Do not replace this with proportional NBSP padding; recalibrate the constants if host font metrics change.
 - **Pill detail cards**: use `renderMenu` (`pillMenu`, `subagentPillMenu`) with wrapped ui.col blocks instead of `rows`, because native composer-pill rows truncate `detail` at `max_w 120`. The main card must show the full model name and last-hour average without ellipsis.
-- **Minimal view** (`settings.minimal`): hide composer pills and the normal chat footer line; the inline slot returns a clickable row pinned with `pin: { top: -29, right: 0 }` so `~tok/s` sits on the same line as OpenCode's Working/Thinking text and opens the Speed panel. It only renders while a live value exists.
-- No new capabilities in `plugin.toml`, no network calls, no telemetry, no external assets, no dependencies.
+- **Minimal view**: pin the live indicator beside Thinking. The inline switch controls visibility in either layout. Composer pills independently replace the `composer.toolbar` session average.
+- The only server read is the native usage resource for the selected OpenCode Go workspace. Keep quota data out of persistent stores. No new capabilities, external assets or dependencies.
 
 ### Stores
 
 - `samples` (global): array of `{ t, tps, model, tokens, ms, id? }` capped at 2,000. Old samples without `id` are still accepted.
-- `settings` (global): `{ inline: boolean, pill: boolean, windowHours: 6|12|24|48, subagents: boolean, liveSeconds: 1|2|3, minimal: boolean, chartType: bars|line|sparkline|volume }`; `getSettings()` fills defaults for missing fields, so old stored settings stay valid.
+- `settings` (global): inline, pill, windowHours (3/6/12/24/48), subagents, liveSeconds, minimal, chartType, displayVersion and collapsed section ids. Legacy settings use the new display defaults.
+- `averages` (global): bounded totals for 256 server/session pairs. Update only after accepting a unique completed sample. Never age totals with the chart or add descendant steps to the parent average.
 - `seen` (`Store.Memory`, ephemeral): bounded deduplication registry for step sample ids.
 
 ## Change checklist
@@ -80,7 +81,7 @@ assets/                # screenshots and GIFs embedded in README.md
 
 ## Security and privacy
 
-- Local-only plugin: no network, no credentials, no telemetry, no privileged capabilities.
+- No direct external requests, credentials, telemetry or privileged capabilities.
 - Treat every event payload and every stored sample as untrusted input: validate types, bounds and ordering; reconstruct records instead of passing raw objects through; strip control and bidirectional formatting characters from model strings (`cleanText`).
 - Persisted IDs must not contain raw server URLs or userinfo; use `serverScope`.
 - Report vulnerabilities privately as described in `SECURITY.md`; do not open public issues for security defects.

@@ -42,16 +42,16 @@ opencode-dev --plugin-index
 opencode-dev --scene streaming --size 1440x900 --at 1.4 --snap /tmp/tps-history.png
 ```
 
-The screenshot should show the live `~tok/s` line under the active turn and the composer pill. See `assets/README.md` for how the README media was captured.
+The streaming scene should show `~tok/s` beside the prompt model. Enable the optional chat reading to compare baselines with Thinking. See `assets/README.md`.
 
 ## What to keep in mind
 
 - **Native design only**: semantic tokens and `ui.*` host nodes, matching the built-in Context panel. No hex colors, CSS injection, custom fonts, emojis or web-style layouts.
 - **English code and docs**: code, comments, commits, README, CHANGELOG and docs are in English.
 - **Localization**: every user-visible string uses `I18n.T`, `I18n.Number` or `I18n.Date`. When adding a key, update all nine catalogs in `gui/locales/` with matching placeholders; `ja`, `zh` and `zht` only need `.other` plural forms. The test suite checks parity.
-- **Settings in two places**: any new option must be editable both in **Settings → TPS History** and in the **Panel settings** section of the Speed panel, persisted in the `settings` store and covered by tests.
+- **Settings**: expose options in Settings → TPS History and Speed. Keep range and style above the chart. Persist disclosure preferences in the panel.
 - **Measurements and data safety**: follow the invariants in [`AGENTS.md`](AGENTS.md) — ordered server timestamps for history, rolling window for live estimates, weighted aggregates, bounded and reconstructed stored samples, hashed server scopes and no raw addresses. Add tests for malformed input and edge cases.
-- **No new capabilities**: the plugin must stay local-only with no network, credentials, telemetry, privileged capabilities or runtime dependencies.
+- **No new capabilities**: use only the host’s Go usage resource for quota. Avoid direct network requests, credentials, telemetry, privileged capabilities and runtime dependencies.
 
 ## Tests and fixtures
 
