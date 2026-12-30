@@ -13,16 +13,16 @@ The interface follows the app's own design language: semantic tokens, native com
 ## Features
 
 - **Live `tok/s` in the chat** — an estimated speed line under the active assistant turn while it is thinking or streaming, always marked with `~`.
-- **Composer pill** — compact summary above the prompt: live estimate while generating, last-hour average otherwise. Click it for live value, last-hour average, current/last model, peak step and a shortcut to the Speed panel.
-- **Speed panel** — native side panel (also available in narrow windows) with:
-  - recent history summary (last hour weighted average, peak step, generated tokens);
-  - a **per-model breakdown** weighted by tokens and active generation time;
-  - a configurable **6 / 12 / 24 / 48-hour bar strip** and hourly table (hour, weighted average `tok/s`, steps, tokens);
-  - a confirmation-protected **Clear history** action.
+- **Composer pill** — compact, fixed-width summary above the prompt: live estimate while generating, last-hour average otherwise. Its horizontal width stays constant as digits change. Click it for a detail card with live value, wrapped last-hour average and step count, the full current/last model name (never truncated) and peak step; **Open Speed** jumps to the panel.
+- **Minimal view** — optional setting that shows only a clickable `~tok/s` on the same line as OpenCode's **Working/Thinking** text, right-aligned with no extra row. It hides the chat footer line and composer pills and opens the Speed panel when clicked.
+- **Speed panel** — native side panel (also available in narrow windows) built chart-first like the Context panel:
+  - a **speed history chart** with a compact selector line directly above it to switch between **Bars** (hourly weighted average), **Line** (trend), **Spark** (compact sparkline) and **Tokens** (hourly token volume), inspired by [`OverAllTokenSpeed`](https://github.com/M-BSquared/OverAllTokenSpeed);
+  - recent history summary (last hour weighted average, peak step, generated tokens), a **per-model breakdown**, and an hourly table (hour, weighted average `tok/s`, steps, tokens) for a configurable **6 / 12 / 24 / 48-hour window**;
+  - **Panel settings** at the bottom: inline chat line, composer pills, **Include subagents**, **Minimal view**, **Live window** (1 / 2 / 3 s), **History window** (6 / 12 / 24 / 48 h) and a confirmation-protected **Clear history** action.
 - **Hourly history across sessions and servers** — per-step samples persist in OpenCode's global plugin store (up to 2,000 recent steps), surviving restarts, new sessions and server switches. Duplicate events from multiple windows are deduplicated.
 - **Subagents included by default** — a dedicated composer pill shows the speed of active subagents: instantaneous `tok/s` (sliding two-second estimate) with one subagent, token-weighted average with several, and a detail list with one speed line per subagent when clicked. The inline line, main pill and history also include descendant subagents; the **Include subagents** setting turns this off for live aggregation and history.
 - **Keyboard and commands** — `Ctrl+Alt+S` (`⌘⌥S` on macOS) toggles the panel, `/speed` toggles it from the prompt and **Toggle Speed panel** is in the command palette.
-- **Configuration everywhere** — the **Panel settings** section inside the Speed panel and **Settings → TPS History** both edit the inline line, composer pills, **Include subagents**, the **Live window** (1 / 2 / 3 s rolling estimate, default 2 s), the **History window** (6 / 12 / 24 / 48 h) and **Clear history**; changes save immediately.
+- **Configuration everywhere** — **Settings → TPS History** edits every option (including the chart type), while the Speed panel exposes the chart-type line above the chart and the rest of **Panel settings** at the bottom; changes save immediately.
 - **Live window** — the rolling estimate window is configurable (1, 2 or 3 seconds; default 2 s), so you can trade responsiveness for stability.
 - **9 interface languages** — English, Spanish, French, German, Italian, Dutch, Japanese, Simplified Chinese and Traditional Chinese, following the app's locale and number formatting.
 - **Zero dependencies, zero network** — two runtime files plus locale catalogs. No API keys, no telemetry, no extra model requests.
@@ -31,15 +31,21 @@ The interface follows the app's own design language: semantic tokens, native com
 
 ### Live token speed in the chat
 
-![Live token speed under the active assistant turn and in the composer pill](assets/chat-live.png)
+![Live token speed under the active assistant turn and in the fixed-width composer pill](assets/chat-live.png)
 
 ![Live token speed updating while the model streams](assets/live-chat.gif)
 
+![Composer pill detail card with the full model name and last-hour average wrapped without truncation](assets/pill-detail.png)
+
+### Minimal view
+
+![Minimal view showing only a clickable tok/s on the Working line, with no composer pills or chat footer line](assets/minimal-view.png)
+
 ### Speed panel and in-panel settings
 
-![Speed panel with panel settings, recorded history, per-model breakdown and hourly chart](assets/speed-panel.png)
+![Speed panel with the chart type line above the history chart, recorded history, per-model breakdown, hourly rows and Panel settings at the bottom](assets/speed-panel.png)
 
-![Opening the Speed panel with the keyboard shortcut and changing its window controls](assets/speed-panel.gif)
+![Opening the Speed panel with the keyboard shortcut and switching the chart between Bars, Line, Spark and Tokens](assets/speed-panel.gif)
 
 ### Subagents
 
@@ -87,10 +93,10 @@ For a manual install, delete `~/.config/opencode/plugins/opencode-tps-history`. 
 ## Usage
 
 1. Send a prompt in any session.
-2. While the model streams, an estimated speed line appears under the active assistant turn (`~42.3 tok/s`, plus `· 1 subagent` when a descendant subagent is generating) and in the pill above the composer. When subagents are active, a subagent composer pill shows their speed (single instantaneous, several weighted average); clicking it lists each subagent on its own line.
+2. While the model streams, an estimated speed line appears under the active assistant turn (`~42.3 tok/s`, plus `· 1 subagent` when a descendant subagent is generating) and in the fixed-width pill above the composer; clicking the pill shows the wrapped full model name, last-hour average and peak step. When subagents are active, a subagent composer pill shows their speed (single instantaneous, several weighted average); clicking it lists each subagent on its own line. Enable **Minimal view** to show only the clickable `~tok/s` on the `Working`/`Thinking` line instead.
 3. When the step ends, the live line disappears; the provider-reported token counts are converted into the step rate recorded in history, and the pill falls back to the last-hour average.
-4. Toggle the **Speed** panel from the pill, the `/speed` command, the command palette or `Ctrl+Alt+S` (`⌘⌥S` on macOS).
-5. Tune the inline line, composer pill, subagent inclusion and history window in **Settings → TPS History**.
+4. Toggle the **Speed** panel from the pill, the `/speed` command, the command palette or `Ctrl+Alt+S` (`⌘⌥S` on macOS). Switch the history chart between **Bars**, **Line**, **Spark** and **Tokens** with the line just above the chart; the rest of **Panel settings** is at the bottom.
+5. Tune inline line, composer pills, subagent inclusion, **Minimal view**, live window, history window, chart type and history clearing in **Settings → TPS History** or directly in the Speed panel.
 
 ## How the numbers are measured
 
@@ -170,7 +176,10 @@ The test suite mocks the OpenCode GUI plugin host (`@opencode/plugin`, `@opencod
 - weighted hourly/model aggregates, last-hour filters, peak threshold, 2,000-entry cap with oldest trimming and the six-model **Other** row;
 - duplicate delivery across two windows sharing real stores, server isolation, wildcard-subscription fallback (including existing remote descendants without `session.created`), active-server memo invalidation, tracker eviction with a valid evicted step and stored-data sanitization;
 - subagent live aggregation, subagent pill (single instantaneous, multiple weighted average, per-subagent rows), family discovery, large-family streaming priority and the **Include subagents** setting;
-- settings page and in-panel settings controls (inline, pills, subagents, live window, history window), destructive confirmation for history clearing, corrupt stores, malformed events, DST hour disambiguation, 48-hour date labels and fractional-offset time zones;
+- fixed-width composer pill labels across speeds and locales (zero-width glyph isolation and calibrated invisible padding), plus wrapped pill detail cards showing the full model name and last-hour average;
+- minimal view pin/click behavior, hidden pills and footer line, and returning to the normal layout;
+- all four history chart modes (Bars, Line, Spark and Tokens volume), chart selector line above the chart, and Panel settings ordered at the bottom;
+- settings page and in-panel controls (inline, pills, subagents, minimal view, live window, history window), destructive confirmation for history clearing, corrupt stores, malformed events, DST hour disambiguation, 48-hour date labels and fractional-offset time zones;
 - contribution withdrawal and timer disposal.
 
 Try a local copy in the real app:
@@ -190,7 +199,8 @@ gui/
 test/
   plugin.test.js
 assets/
-  chat-live.png / live-chat.gif
+  chat-live.png / live-chat.gif / pill-detail.png
+  minimal-view.png
   speed-panel.png / speed-panel.gif
   subagent-pills.png / subagents.gif
   README.md

@@ -5,7 +5,7 @@ Guidance for AI coding agents and contributors working on **TPS History**, an Op
 ## Project at a glance
 
 - Single window-half GUI plugin for OpenCode Desktop (native Rune app, GUI contract `1.22`, target OpenCode `2.7.0+`).
-- Shows live estimated `tok/s` in the chat and a dedicated subagent composer pill, plus a persisted hourly throughput history panel styled like the built-in Context panel.
+- Shows live estimated `tok/s` in the chat, a fixed-width composer pill and an optional minimal inline indicator, plus a dedicated subagent composer pill and a persisted hourly throughput history panel styled like the built-in Context panel with switchable chart types.
 - No server part, no TUI part, no build step, no runtime dependencies, no network access, no privileged capabilities.
 
 ## Commands
@@ -54,14 +54,18 @@ assets/                # screenshots and GIFs embedded in README.md
 
 - Keep the native OpenCode Desktop look: only semantic color tokens (`text-weak`, `text-weaker`, `text-chrome`, `status-success`, `surface-1`, `bg-base`, `border-weak`, …) and `ui.*` host nodes; no hex colors, CSS injection, emojis, custom fonts or web-isms.
 - Match the built-in Context panel's typography/spacing (`LINE`, `SUB`, `MICRO`, `CARD`, 0.5 pt `border-weak` dividers, right-aligned tabular values, quiet `text-faint`/`text-weaker` hints).
-- Every option must be editable both in **Settings → TPS History** and in the **Panel settings** section inside the Speed panel; changes save immediately to the shared `settings` store and re-render via `changed.Fire()`.
+- Every option must be editable both in **Settings → TPS History** and in the Speed panel: general toggles/windows in the bottom **Panel settings** section, and the chart type in the selector line directly above the history chart; changes save immediately to the shared `settings` store and re-render via `changed.Fire()`.
 - All user-visible strings go through `I18n.T` / `I18n.Number` / `I18n.Date` with keys present in **all nine** locale files and matching `{{placeholders}}`. `ja`, `zh` and `zht` omit `.one` plural forms and only define `.other`. Update every catalog when adding a key; the test suite enforces parity.
+- **Charts**: the history chart has four modes (`bars`, `line`, `sparkline`, `volume`). Keep the selector line (title + Bars/Line/Spark/Tokens buttons) directly above the chart, then recorded history, models and hourly rows, with **Panel settings** and Clear history at the bottom. Use native `ui.chart` with both `height` and layout `h` (the widget reads `height`, default 180, which overflows the card), and pass empty labels while showing only start/end hour captions below the chart.
+- **Fixed-width composer pills**: `fixedRate` must keep the speed pill a constant pixel width. It isolates glyphs with zero-width separators (`\u200b`), pads the integer with NBSP, computes the width deficit from calibrated Inter metrics (`DIGIT_W`, `BLANK_W`, `PAD_TARGET`) and appends invisible pad spaces from `PAD_SPACES` after `tok/s`. Do not replace this with proportional NBSP padding; recalibrate the constants if host font metrics change.
+- **Pill detail cards**: use `renderMenu` (`pillMenu`, `subagentPillMenu`) with wrapped ui.col blocks instead of `rows`, because native composer-pill rows truncate `detail` at `max_w 120`. The main card must show the full model name and last-hour average without ellipsis.
+- **Minimal view** (`settings.minimal`): hide composer pills and the normal chat footer line; the inline slot returns a clickable row pinned with `pin: { top: -29, right: 0 }` so `~tok/s` sits on the same line as OpenCode's Working/Thinking text and opens the Speed panel. It only renders while a live value exists.
 - No new capabilities in `plugin.toml`, no network calls, no telemetry, no external assets, no dependencies.
 
 ### Stores
 
 - `samples` (global): array of `{ t, tps, model, tokens, ms, id? }` capped at 2,000. Old samples without `id` are still accepted.
-- `settings` (global): `{ inline: boolean, pill: boolean, windowHours: 6|12|24|48, subagents: boolean, liveSeconds: 1|2|3 }`; `getSettings()` fills defaults for missing fields, so old stored settings stay valid.
+- `settings` (global): `{ inline: boolean, pill: boolean, windowHours: 6|12|24|48, subagents: boolean, liveSeconds: 1|2|3, minimal: boolean, chartType: bars|line|sparkline|volume }`; `getSettings()` fills defaults for missing fields, so old stored settings stay valid.
 - `seen` (`Store.Memory`, ephemeral): bounded deduplication registry for step sample ids.
 
 ## Change checklist

@@ -24,12 +24,23 @@ const REDRAW_MS = 100;
 const HOUR = 3600000;
 const WINDOW_OPTIONS = [6, 12, 24, 48];
 const LIVE_OPTIONS = [1, 2, 3];
+const CHART_OPTIONS = ["bars", "line", "sparkline", "volume"];
 const MAX_FAMILY = 128;
 const MAX_PARENT_LINKS = 256;
 const MAX_FAMILY_INDEX = 512;
 const MAX_REASONING_PARTS = 64;
 const OTHER_MODELS = "\u0000other";
-const DEFAULT_SETTINGS = Object.freeze({ inline: true, pill: true, windowHours: 12, subagents: true, liveSeconds: 2 });
+const ZWSP = "\u200b";
+const DIGIT_W = [0, -2.94, -0.32, -0.19, 0.17, -0.51, -0.16, -0.9, -0.18, -0.16];
+const BLANK_W = -4.69;
+const PAD_TARGET = 6.5;
+const PAD_SPACES = [
+  ["\u200a", 1.122], ["\u2009", 2.278], ["\u2006", 2.12],
+  ["\u2005", 3.21], ["\u2000", 7.096], ["\u2007", 8.384],
+];
+const DEFAULT_SETTINGS = Object.freeze({
+  inline: true, pill: true, windowHours: 12, subagents: true, liveSeconds: 2, minimal: false, chartType: "bars",
+});
 
 // Match Context's tab_shared.js and tab_ledger.js.
 const LINE = { size: 13, weight: "regular", lineHeight: 16, tracking: -0.04, color: "text-chrome" };
@@ -61,16 +72,24 @@ module.exports = plugin.defineWindow((ctx) => {
   let parentIndex = null;
   let originScoped = false;
 
+  let settingsCache = null;
+  let settingsVersion = -1;
   function getSettings() {
+    const version = settings.Version();
+    if (settingsCache && version === settingsVersion) return settingsCache;
     const raw = settings.Get();
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ...DEFAULT_SETTINGS };
-    return {
-      inline: raw.inline !== false,
-      pill: raw.pill !== false,
-      windowHours: WINDOW_OPTIONS.includes(raw.windowHours) ? raw.windowHours : DEFAULT_SETTINGS.windowHours,
-      subagents: raw.subagents !== false,
-      liveSeconds: LIVE_OPTIONS.includes(raw.liveSeconds) ? raw.liveSeconds : DEFAULT_SETTINGS.liveSeconds,
+    const base = !raw || typeof raw !== "object" || Array.isArray(raw) ? DEFAULT_SETTINGS : raw;
+    settingsCache = {
+      inline: base.inline !== false,
+      pill: base.pill !== false,
+      windowHours: WINDOW_OPTIONS.includes(base.windowHours) ? base.windowHours : DEFAULT_SETTINGS.windowHours,
+      subagents: base.subagents !== false,
+      liveSeconds: LIVE_OPTIONS.includes(base.liveSeconds) ? base.liveSeconds : DEFAULT_SETTINGS.liveSeconds,
+      minimal: base.minimal === true,
+      chartType: CHART_OPTIONS.includes(base.chartType) ? base.chartType : DEFAULT_SETTINGS.chartType,
     };
+    settingsVersion = version;
+    return settingsCache;
   }
 
   function updateSettings(patch) {
@@ -778,6 +797,64 @@ module.exports = plugin.defineWindow((ctx) => {
     return I18n.T("rate", { value: I18n.Number(n, { style: "decimal", maxFraction: 1 }) });
   }
 
+  let decimalCache = { id: "", sep: "." };
+  const padCache = new Map();
+  function padSpaces(target) {
+    const key = Math.round(target * 100);
+    if (padCache.has(key)) return padCache.get(key);
+    let best = "";
+    let bestErr = Infinity;
+    const search = (index, left, width, text) => {
+      if (index === PAD_SPACES.length) {
+        const err = Math.abs(width - target);
+        if (err < bestErr) {
+          bestErr = err;
+          best = text;
+        }
+        return;
+      }
+      const [ch, w] = PAD_SPACES[index];
+      let run = text;
+      let sum = width;
+      for (let n = 0; n <= left; n++) {
+        search(index + 1, left - n, sum, run);
+        run += ch;
+        sum += w;
+      }
+    };
+    search(0, 6, 0, "");
+    if (padCache.size < 512) padCache.set(key, best);
+    return best;
+  }
+
+  function fixedRate(n) {
+    if (n == null || !Number.isFinite(n)) return rate(n);
+    const id = I18n.Locale().id;
+    if (decimalCache.id !== id) {
+      const sample = I18n.Number(1.5, { maxFraction: 1 });
+      const match = String(sample).match(/[^0-9]/);
+      decimalCache = { id, sep: match ? match[0] : "." };
+    }
+    const sep = decimalCache.sep;
+    const rounded = Math.round(n * 10) / 10;
+    let text = I18n.Number(rounded, { style: "decimal", maxFraction: 1 });
+    if (!text.includes(sep)) text += sep + "0";
+    const parts = text.split(sep);
+    const integer = parts[0];
+    const decimal = (parts[1] || "0").slice(0, 1);
+    const blanks = Math.max(0, 3 - integer.length);
+    const cells = [..."\u00a0".repeat(blanks), ...integer, sep, decimal];
+    const digits = [..."\u00a0".repeat(blanks), ...integer, decimal];
+    let actual = 0;
+    for (const ch of digits) {
+      if (ch === "\u00a0") actual += BLANK_W;
+      else if (ch >= "0" && ch <= "9") actual += DIGIT_W[ch.charCodeAt(0) - 48];
+    }
+    const deficit = PAD_TARGET + (Math.max(3, integer.length) + 1) * 0.17 - actual;
+    const spaced = ZWSP + cells.join(ZWSP);
+    return I18n.T("rate", { value: spaced }) + padSpaces(deficit);
+  }
+
   function steps(n) {
     return I18n.T("steps", { count: n });
   }
@@ -804,13 +881,7 @@ module.exports = plugin.defineWindow((ctx) => {
     return (title || agent || sessionID).slice(0, 48);
   }
 
-  function subagentPillView(props) {
-    changed.Version();
-    settings.Version();
-    const cur = getSettings();
-    if (!cur.pill || !cur.subagents) return null;
-    const sid = props && props.sessionId;
-    if (!isId(sid)) return null;
+  function subagentStates(sid) {
     const summary = liveSummary(sid);
     const states = summary.states.filter((s) => s.sessionID !== sid);
     if (!states.length) return null;
@@ -822,61 +893,117 @@ module.exports = plugin.defineWindow((ctx) => {
       weight += w;
     }
     if (!(weight > 0)) return null;
-    const value = I18n.T("pill.liveLabel", { value: rate(weighted / weight) });
-    const seen = new Map();
-    const rows = states.map((s) => {
-      let label = subagentLabel(s.serverKey, s.sessionID);
-      const count = (seen.get(label) || 0) + 1;
-      seen.set(label, count);
-      if (count > 1) label = `${label} (${s.sessionID.slice(-4)})`;
-      return {
-        id: s.sessionID,
-        label,
-        detail: I18n.T("pill.liveLabel", { value: rate(s.lastTps) }),
-      };
-    });
+    return { states, weighted: weighted / weight };
+  }
+
+  function subagentPillView(props) {
+    changed.Version();
+    settings.Version();
+    const cur = getSettings();
+    if (!cur.pill || !cur.subagents || cur.minimal) return null;
+    const sid = props && props.sessionId;
+    if (!isId(sid)) return null;
+    const data = subagentStates(sid);
+    if (!data) return null;
     return {
-      label: I18n.T("subagentPill.label", { count: states.length, value }),
+      label: I18n.T("subagentPill.label", { count: data.states.length, value: I18n.T("pill.liveLabel", { value: fixedRate(data.weighted) }) }),
       title: I18n.T("pill.subagents"),
       icon: "branch-out",
-      rows,
     };
+  }
+
+  function subagentPillMenu(view, props) {
+    const sid = props && props.sessionId;
+    return view.Memo(
+      "tps-history-subagent-menu",
+      `${activeServerKey()}:${sid}:${changed.Version()}:${settings.Version()}:${I18n.Locale().id}`,
+      () => {
+        const data = sid ? subagentStates(sid) : null;
+        if (!data) return ui.text(I18n.T("value.none"), { ...LINE, color: "text-weaker" });
+        const seen = new Map();
+        const items = [];
+        for (const s of data.states) {
+          let label = subagentLabel(s.serverKey, s.sessionID);
+          const count = (seen.get(label) || 0) + 1;
+          seen.set(label, count);
+          if (count > 1) label = `${label} (${s.sessionID.slice(-4)})`;
+          if (items.length) items.push(ui.box({ w: "full", h: 0.5, fill: "border-weak" }));
+          items.push(ui.row({ w: "full", gap: 10, px: 8, py: 7, align: "center" }, [
+            ui.text(label, { ...LINE, grow: 1, shrink: true, minW: 0, wrap: true }),
+            ui.text(I18n.T("pill.liveLabel", { value: rate(s.lastTps) }), {
+              ...LINE, color: "text-muted", tabular: true, noWrap: true, shrink: false,
+            }),
+          ]));
+        }
+        return ui.col({ w: "full", p: 4 }, items);
+      },
+    );
+  }
+
+  function pillBlock(label, value, detail) {
+    return ui.col({ w: "full", gap: 1, px: 8, py: 6 }, [
+      ui.text(label, { ...MICRO, color: "text-weaker" }),
+      ui.text(value, { ...LINE, size: 14, lineHeight: 18, weight: "medium", wrap: true, w: "full" }),
+      detail && ui.text(detail, { ...MICRO, color: "text-weaker", wrap: true, w: "full" }),
+    ]);
+  }
+
+  function pillMenu(view, props) {
+    const sid = props && props.sessionId;
+    return view.Memo(
+      "tps-history-pill-menu",
+      `${activeServerKey()}:${sid}:${changed.Version()}:${settings.Version()}:${samples.Version()}:${I18n.Locale().id}`,
+      () => {
+        const summary = liveSummary(sid);
+        const { all, recent } = totals();
+        const cur = summary.current;
+        const divider = () => ui.box({ w: "full", h: 0.5, fill: "border-weak" });
+        const items = [
+          pillBlock(I18n.T("pill.live"), cur != null ? rate(cur) : I18n.T("panel.idle")),
+          divider(),
+          pillBlock(
+            I18n.T("pill.hour"),
+            recent.avg != null ? rate(recent.avg) : I18n.T("value.none"),
+            recent.avg != null ? steps(recent.count) : "",
+          ),
+          divider(),
+          pillBlock(I18n.T("pill.model"), (cur != null && summary.model) || recent.model || I18n.T("panel.modelUnknown")),
+          divider(),
+          pillBlock(I18n.T("pill.peak"), rate(all.peak)),
+        ];
+        if (summary.subagents > 0) {
+          items.push(divider(), pillBlock(I18n.T("pill.subagents"), I18n.Number(summary.subagents)));
+        }
+        items.push(
+          divider(),
+          ui.row({
+            w: "full", h: 32, px: 8, gap: 8, align: "center", radius: 4,
+            role: "button", label: I18n.T("pill.open"),
+            hover: "surface-hover", hoverTransition: "instant",
+            onPress: view.Handler(() => Layout.OpenPanel("main")),
+          }, [ui.text(I18n.T("pill.open"), { ...LINE })]),
+        );
+        return ui.col({ w: "full", p: 4 }, items);
+      },
+    );
   }
 
   function pillView(props) {
     changed.Version();
     settings.Version();
-    if (!getSettings().pill) return null;
+    const curSettings = getSettings();
+    if (!curSettings.pill || curSettings.minimal) return null;
     const sid = props && props.sessionId;
     const summary = liveSummary(sid);
-    const { all, recent } = totals();
+    const { recent } = totals();
     const cur = summary.current;
-    const label = cur != null
-      ? I18n.T("pill.liveLabel", { value: rate(cur) })
-      : recent.avg != null ? I18n.T("pill.avgLabel", { value: rate(recent.avg) }) : null;
-    if (!label) return null;
-    const rows = [
-      { id: "live", label: I18n.T("pill.live"), detail: cur != null ? rate(cur) : I18n.T("panel.idle") },
-      {
-        id: "hour",
-        label: I18n.T("pill.hour"),
-        detail: recent.avg != null
-          ? I18n.T("pill.hourDetail", { avg: rate(recent.avg), steps: steps(recent.count) })
-          : I18n.T("value.none"),
-      },
-      { id: "model", label: I18n.T("pill.model"), detail: (cur != null && summary.model) || recent.model || I18n.T("value.none") },
-    ];
-    if (summary.subagents > 0) {
-      rows.push({ id: "subagents", label: I18n.T("pill.subagents"), detail: I18n.Number(summary.subagents) });
-    }
-    rows.push({ id: "peak", label: I18n.T("pill.peak"), detail: rate(all.peak) });
-    rows.push({ id: "panel", label: I18n.T("pill.open"), run: () => Layout.OpenPanel("main") });
+    const value = cur != null ? cur : recent.avg;
+    if (value == null) return null;
     return {
-      label,
+      label: I18n.T("pill.liveLabel", { value: fixedRate(value) }),
       title: cur != null
         ? I18n.T("pill.liveTitle", { value: rate(cur) })
         : I18n.T("pill.avgTitle", { value: rate(recent.avg) }),
-      rows,
     };
   }
 
@@ -898,22 +1025,59 @@ module.exports = plugin.defineWindow((ctx) => {
     ]);
   }
 
-  function strip(hours) {
-    const peak = Math.max(1, ...hours.map((b) => b.avg || 0));
+  function chartView(hours, type) {
+    const volume = type === "volume";
+    const values = hours.map((b) => (volume ? b.tokens : b.avg || 0));
+    const kind = type === "line" ? "line" : type === "sparkline" ? "sparkline" : "bar";
     return ui.col({
       w: "full", px: 10, pt: 8, pb: 5, gap: 4, radius: 6,
       fill: "surface-1", border: "border-weak", borderWidth: 0.5,
     }, [
-      ui.row({ w: "full", h: 44, gap: 2, align: "end", justify: "between" },
-        hours.map((b) => ui.box({
-          grow: 1, minW: 1, maxW: 28, radius: 1,
-          h: b.count ? Math.max(3, Math.round(44 * (b.avg || 0) / peak)) : 1,
-          fill: b.count ? "text-muted" : "surface-3", opacity: 0.62,
-          help: b.count ? I18n.T("panel.barHelp", { hour: b.hour, value: rate(b.avg) }) : I18n.T("panel.barEmpty", { hour: b.hour }),
-        }))),
+      ui.chart({
+        key: "tps-history-chart",
+        kind,
+        labels: hours.map(() => ""),
+        series: [{ name: I18n.T(volume ? "chart.tokens" : "chart.tokPerSecond"), values }],
+        h: type === "sparkline" ? 56 : 120,
+        height: type === "sparkline" ? 56 : 120,
+        w: "full",
+        help: I18n.T(volume ? "chart.volumeHelp" : "chart.rateHelp"),
+      }),
       ui.row({ w: "full", justify: "between" }, [
         ui.text(hours[0].hour, MICRO), ui.text(hours[hours.length - 1].hour, MICRO),
       ]),
+    ]);
+  }
+
+  function chartModeButton(view, mode, label, active) {
+    return ui.row({
+      key: `tps-chart-${mode}`,
+      role: "button",
+      h: 18,
+      px: 4,
+      align: "center",
+      radius: 3,
+      hover: "surface-hover",
+      hoverTransition: 0.18,
+      label,
+      onPress: view.Handler(() => updateSettings({ chartType: mode })),
+    }, [
+      ui.text(label, {
+        size: 11,
+        weight: active ? "medium" : "regular",
+        lineHeight: 14,
+        color: active ? "text-muted" : "text-faint",
+        opacity: active ? 0.92 : 0.48,
+        noWrap: true,
+      }),
+    ]);
+  }
+
+  function chartHeader(view, cur) {
+    return ui.row({ w: "full", h: 20, align: "center", justify: "between" }, [
+      ui.text(I18n.T(`chart.title.${cur.chartType}`), { ...SUB, color: "text-muted" }),
+      ui.row({ gap: 2 }, CHART_OPTIONS.map((mode) =>
+        chartModeButton(view, mode, I18n.T(`settings.chart.${mode}`), cur.chartType === mode))),
     ]);
   }
 
@@ -983,6 +1147,19 @@ module.exports = plugin.defineWindow((ctx) => {
           ),
           ui.settingsRow(
             {
+              id: "tps-history-minimal",
+              title: I18n.T("settings.minimal.title"),
+              description: I18n.T("settings.minimal.description"),
+            },
+            ui.switch({
+              key: "tps-history-minimal-switch",
+              label: I18n.T("settings.minimal.title"),
+              checked: cur.minimal,
+              onChange: view.Handler((event) => updateSettings({ minimal: event.checked === true })),
+            }),
+          ),
+          ui.settingsRow(
+            {
               id: "tps-history-live",
               title: I18n.T("settings.live.title"),
               description: I18n.T("settings.live.description"),
@@ -995,6 +1172,22 @@ module.exports = plugin.defineWindow((ctx) => {
               onChange: view.Handler((event) => {
                 const seconds = Number(event.value);
                 if (LIVE_OPTIONS.includes(seconds)) updateSettings({ liveSeconds: seconds });
+              }),
+            }),
+          ),
+          ui.settingsRow(
+            {
+              id: "tps-history-chart",
+              title: I18n.T("settings.chart.title"),
+              description: I18n.T("settings.chart.description"),
+            },
+            ui.segmented({
+              key: "tps-history-chart-segmented",
+              items: CHART_OPTIONS.map((c) => ({ id: c, label: I18n.T(`settings.chart.${c}`) })),
+              value: cur.chartType,
+              showLabels: true,
+              onChange: view.Handler((event) => {
+                if (CHART_OPTIONS.includes(event.value)) updateSettings({ chartType: event.value });
               }),
             }),
           ),
@@ -1074,6 +1267,13 @@ module.exports = plugin.defineWindow((ctx) => {
           onChange: view.Handler((event) => updateSettings({ subagents: event.checked === true })),
         })),
         divider(),
+        row(I18n.T("settings.minimal.title"), ui.switch({
+          key: "tps-history-panel-minimal",
+          label: I18n.T("settings.minimal.title"),
+          checked: cur.minimal,
+          onChange: view.Handler((event) => updateSettings({ minimal: event.checked === true })),
+        })),
+        divider(),
         row(I18n.T("settings.live.title"), ui.segmented({
           key: "tps-history-panel-live",
           items: LIVE_OPTIONS.map((s) => ({ id: String(s), label: I18n.T("settings.live.seconds", { count: s }) })),
@@ -1093,6 +1293,16 @@ module.exports = plugin.defineWindow((ctx) => {
           onChange: view.Handler((event) => {
             const hours = Number(event.value);
             if (WINDOW_OPTIONS.includes(hours)) updateSettings({ windowHours: hours });
+          }),
+        })),
+        divider(),
+        row(I18n.T("settings.clear.title"), ui.button({
+          key: "tps-history-clear",
+          text: I18n.T("settings.clear.action"),
+          size: "small",
+          help: I18n.T("panel.clearHelp"),
+          onPress: view.Handler(() => {
+            void clearHistory();
           }),
         })),
       ]),
@@ -1115,10 +1325,25 @@ module.exports = plugin.defineWindow((ctx) => {
             "tps-history-inline",
             `${active}:${props.sessionId}:${props.messageId}:${changed.Version()}:${settings.Version()}:${I18n.Locale().id}`,
             () => {
-              if (!getSettings().inline) return null;
+              const curSettings = getSettings();
               const summary = liveSummary(props.sessionId);
               if (summary.current == null) return null;
               const base = I18n.T("inline.estimate", { value: rate(summary.current) });
+              if (curSettings.minimal) {
+                return ui.row({
+                  pin: { top: -29, right: 0 },
+                  role: "button",
+                  label: base,
+                  cursor: "pointer",
+                  px: 6, py: 1, radius: 4,
+                  hover: "surface-hover", hoverTransition: "instant",
+                  help: I18n.T("inline.minimalHelp"),
+                  onPress: view.Handler(() => Layout.OpenPanel("main")),
+                }, [
+                  ui.text(base, { ...MICRO, color: "text-weaker", mono: true, tabular: true, noWrap: true }),
+                ]);
+              }
+              if (!curSettings.inline) return null;
               const label = summary.subagents > 0
                 ? `${base} · ${I18n.T("inline.subagents", { count: summary.subagents })}`
                 : base;
@@ -1131,8 +1356,8 @@ module.exports = plugin.defineWindow((ctx) => {
         },
       }),
     );
-    registrations.push(ctx.AddComposerPill({ id: "speed", order: 100, show: pillView }));
-    registrations.push(ctx.AddComposerPill({ id: "subagents", order: 99, show: subagentPillView }));
+    registrations.push(ctx.AddComposerPill({ id: "speed", order: 100, show: pillView, renderMenu: pillMenu }));
+    registrations.push(ctx.AddComposerPill({ id: "subagents", order: 99, show: subagentPillView, renderMenu: subagentPillMenu }));
     registrations.push(
       ctx.AddPanel({
         id: "main",
@@ -1168,13 +1393,14 @@ module.exports = plugin.defineWindow((ctx) => {
                   ...SUB, color: "text-weaker", noWrap: true, shrink: true,
                 }));
               }
-              const body = [ui.row({ w: "full", align: "center", gap: 7 }, header), panelConfig(view, curSettings)];
+              const body = [ui.row({ w: "full", align: "center", gap: 7 }, header)];
               if (!all.count) {
                 body.push(ui.col({ ...CARD, py: 32, px: 16, center: true, gap: 4 }, [
                   ui.text(I18n.T("panel.emptyTitle"), { ...LINE, weight: "medium" }),
                   ui.text(I18n.T("panel.emptyBody"), SUB),
                 ]));
               } else {
+                body.push(chartHeader(view, curSettings), chartView(hours, curSettings.chartType));
                 body.push(section(I18n.T("panel.history"), I18n.T("panel.historyHint", { max: I18n.Number(MAX_SAMPLES) }), [
                   [I18n.T("panel.lastHour"), rate(recent.avg), steps(recent.count)],
                   [I18n.T("panel.peak"), rate(all.peak), I18n.T("panel.peakDetail")],
@@ -1188,22 +1414,14 @@ module.exports = plugin.defineWindow((ctx) => {
                   ])));
                 }
                 if (active.length) {
-                  body.push(strip(hours), section(I18n.T("panel.hourly"), I18n.T("panel.hoursHint", { count: curSettings.windowHours }), active.map((b) => [
+                  body.push(section(I18n.T("panel.hourly"), I18n.T("panel.hoursHint", { count: curSettings.windowHours }), active.map((b) => [
                     b.hour, rate(b.avg), compact ? steps(b.count) : I18n.T("panel.rowDetail", { steps: steps(b.count), tokens: I18n.Number(b.tokens) }),
                   ])));
                 } else {
                   body.push(ui.text(I18n.T("panel.windowEmpty"), { ...SUB, color: "text-weaker", px: 2 }));
                 }
-                body.push(ui.button({
-                  key: "tps-history-clear",
-                  text: I18n.T("panel.clear"),
-                  size: "small",
-                  help: I18n.T("panel.clearHelp"),
-                  onPress: view.Handler(() => {
-                    void clearHistory();
-                  }),
-                }));
               }
+              body.push(panelConfig(view, curSettings));
               return ui.col({ w: "full", h: "full", pt: mobile ? 0 : 6 }, [
                 ui.col({ w: "full", grow: 1, minH: 0, scrollY: true }, [
                   ui.col({ w: "full", px: compact ? 14 : 20, pt: 10, pb: 18, gap: 9 }, body),
@@ -1257,10 +1475,22 @@ module.exports = plugin.defineWindow((ctx) => {
             keywords: "subagents children family live history",
           },
           {
+            id: "tps-history-minimal",
+            title: I18n.T("settings.minimal.title"),
+            description: I18n.T("settings.minimal.description"),
+            keywords: "minimal working thinking inline click panel",
+          },
+          {
             id: "tps-history-live",
             title: I18n.T("settings.live.title"),
             description: I18n.T("settings.live.description"),
             keywords: "live rolling window seconds smooth speed",
+          },
+          {
+            id: "tps-history-chart",
+            title: I18n.T("settings.chart.title"),
+            description: I18n.T("settings.chart.description"),
+            keywords: "chart graph bars line sparkline volume tokens history",
           },
           {
             id: "tps-history-window",

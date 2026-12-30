@@ -4,6 +4,24 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] — 2026-12-30
+
+### Added
+
+- **Minimal view** setting: shows only a clickable `~tok/s` pinned to the right of OpenCode's `Working`/`Thinking` line (no extra row), hides the chat footer line and composer pills, and opens the Speed panel on click.
+- **Chart type selector above the speed chart** (inspired by `M-BSquared/OverAllTokenSpeed`): **Bars** (hourly average), **Line** (trend), **Spark** (sparkline) and **Tokens** (hourly token volume), with a title and range labels around the chart.
+- **Wrapped pill detail card** with `renderMenu`: full model name and last-hour average (plus step count) wrap without ellipsis or clipping, replacing the host's truncated detail rows.
+- New screenshots `assets/minimal-view.png` and `assets/pill-detail.png`, plus refreshed chat, panel and subagent PNG/GIF captures.
+
+### Changed
+
+- **Speed panel layout**: the history chart and its chart-type line are now first; recorded history, per-model breakdown and hourly rows follow; **Panel settings** (including **Clear history**) sit at the bottom.
+- **Fixed-width composer pills**: speed labels isolate digits with zero-width separators and append calibrated invisible padding, keeping the pill at a constant pixel width while values and locales change.
+- **Settings**: added **Minimal view** and **Chart** options (both in Settings → TPS History; Minimal view also in Panel settings, chart type in the line above the chart).
+- **Chart rendering**: native chart `height` is set correctly (no overflow into following sections) and crowded x-axis labels are replaced by clean start/end hour captions.
+- Test suite expanded to 37 tests, including fixed-width pill width, wrapped pill menu, minimal view and all chart modes.
+- Locale catalogs updated across all nine languages; removed stale unused keys.
+
 ## [1.1.0] — 2026-12-30
 
 ### Added

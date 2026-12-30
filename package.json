@@ -1,7 +1,7 @@
 {
   "name": "opencode-tps-history",
-  "version": "1.1.0",
-  "description": "OpenCode Desktop plugin with live tok/s, a subagent speed pill and an hourly token-speed history panel styled like the built-in Context panel.",
+  "version": "1.2.0",
+  "description": "OpenCode Desktop plugin with live tok/s, a fixed-width composer pill, minimal inline view, subagent speed pill and an hourly token-speed history panel styled like the built-in Context panel.",
   "license": "MIT",
   "author": "Angel C. (https://github.com/AngelCanovas)",
   "homepage": "https://github.com/AngelCanovas/opencode-tps-history#readme",
@@ -25,6 +25,7 @@
     "developer-tools",
     "hourly",
     "history",
+    "charts",
     "i18n",
     "keyboard-shortcut",
     "open-code"

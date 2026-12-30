@@ -1,6 +1,6 @@
 id = "tps-history"
 name = "TPS History"
-version = "1.1.0"
+version = "1.2.0"
 contract = "1.22"
 entry = "init.js"
 description = "Live tok/s, subagent speed and hourly throughput history for OpenCode Desktop"

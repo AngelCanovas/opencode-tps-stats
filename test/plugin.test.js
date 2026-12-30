@@ -48,6 +48,7 @@ function makeUi() {
     button: (props) => node("button", props, []),
     switch: (props) => node("switch", props, []),
     segmented: (props) => node("segmented", props, []),
+    chart: (props) => node("chart", props, []),
     settingsRow: (props, control) => node("settingsRow", props, [control].filter(Boolean)),
     settingsList: (props, rows) => node("settingsList", props, rows || []),
   };
@@ -340,6 +341,42 @@ function findNodes(node, predicate, out = []) {
   return out;
 }
 
+const norm = (text) =>
+  String(text)
+    .replace(/\u200b/g, "")
+    .replace(/[\u00a0\u2000-\u200a]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+const LABEL_W = {
+  0: 0, 1: -2.94, 2: -0.32, 3: -0.19, 4: 0.17,
+  5: -0.51, 6: -0.16, 7: -0.9, 8: -0.18, 9: -0.16,
+  "\u00a0": -4.69, "\u200a": 1.122, "\u2009": 2.278,
+  "\u2006": 2.12, "\u2005": 3.21, "\u2000": 7.096, "\u2007": 8.384,
+};
+
+function labelNumberWidth(label) {
+  const text = String(label);
+  const body = text.slice(text.indexOf("~") + 1, text.indexOf(" tok/s"));
+  const tail = text.slice(text.indexOf(" tok/s") + " tok/s".length);
+  let width = 0;
+  for (const ch of body + tail) {
+    if (ch === "\u200b" || ch === "." || ch === ",") continue;
+    if (!(ch in LABEL_W)) throw new Error("unexpected label character " + JSON.stringify(ch));
+    width += LABEL_W[ch];
+  }
+  return width;
+}
+
+function menuText(h, pillIndex, sessionId) {
+  const pill = h.pills[pillIndex];
+  return collectText(pill.renderMenu(h.view, { sessionId })).join("\n");
+}
+
+function menuTree(h, pillIndex, sessionId) {
+  return h.pills[pillIndex].renderMenu(h.view, { sessionId });
+}
+
 const makeT0 = () => new Date(2026, 11, 30, 10, 5, 0).getTime();
 const hourLabel = (ms) => `${String(new Date(ms).getHours()).padStart(2, "0")}:00`;
 
@@ -416,6 +453,7 @@ test("registers slot, pill, panel, command, settings page and keyboard shortcut"
   assert.equal(h.slots[0].at, "session.message.footer");
   assert.equal(h.pills.length, 2);
   assert.deepEqual(h.pills.map((pill) => pill.id), ["speed", "subagents"]);
+  assert.ok(h.pills.every((pill) => typeof pill.renderMenu === "function"));
   assert.equal(h.panels.length, 1);
   assert.equal(h.panels[0].id, "main");
   assert.equal(h.panels[0].title, "Speed");
@@ -433,7 +471,7 @@ test("registers slot, pill, panel, command, settings page and keyboard shortcut"
   assert.deepEqual(h.toggled, ["main"]);
   assert.equal(h.settingsPages.length, 1);
   assert.equal(h.settingsPages[0].id, "settings");
-  assert.equal(h.settingsPages[0].entries.length, 6);
+  assert.equal(h.settingsPages[0].entries.length, 8);
   assert.ok(h.subs.every((sub) => sub.options && sub.options.server === "*"));
   h.dispose();
 });
@@ -515,9 +553,14 @@ test("shows a live estimate, throttles redraws, expires when stale and falls bac
   assert.ok(signal.Version() > afterA, "coalesced redraw runs on the trailing timer");
 
   const livePill = pill.show({ sessionId: "ses_1" });
-  assert.match(livePill.label, /^~[\d.,]+ tok\/s$/);
-  assert.equal(livePill.rows.find((row) => row.id === "model").detail, "openai/gpt-6.3-astra");
-  livePill.rows.find((row) => row.id === "panel").run();
+  assert.match(norm(livePill.label), /^~ \d+\.\d tok\/s$/);
+  assert.ok(livePill.label.includes("\u200b"));
+  assert.equal(livePill.rows, undefined);
+  const liveMenu = menuText(h, 0, "ses_1");
+  assert.match(liveMenu, /openai\/gpt-6\.3-astra/);
+  const openRow = findNodes(menuTree(h, 0, "ses_1"), (node) => node.type === "row" && node.props.label === "Open Speed")[0];
+  assert.ok(openRow);
+  openRow.props.onPress();
   assert.deepEqual(h.opened, ["main"]);
 
   // Stale after LIVE_STALE_MS without deltas: the estimate disappears and no history exists.
@@ -614,9 +657,12 @@ test("records exact weighted samples and uses hidden-reasoning / burst rules", (
   ]);
   const pill = h.pills[0];
   const avgPill = pill.show({ sessionId: "ses_1" });
-  assert.equal(avgPill.label, "50.6 tok/s avg");
-  assert.equal(avgPill.rows.find((row) => row.id === "hour").detail, "50.6 tok/s (2 steps)");
-  assert.equal(avgPill.rows.find((row) => row.id === "peak").detail, "100 tok/s");
+  assert.equal(norm(avgPill.label), "~ 50.6 tok/s");
+  const avgMenu = menuText(h, 0, "ses_1");
+  assert.match(avgMenu, /50\.6 tok\/s/);
+  assert.match(avgMenu, /2 steps/);
+  assert.match(avgMenu, /100 tok\/s/);
+  assert.match(avgMenu, /openai\/gpt-6\.3-astra/);
 
   const tree = panel.render(h.view, { sessionId: "ses_1", width: 440, placement: "side" });
   const text = collectText(tree).join("\n");
@@ -699,8 +745,11 @@ test("two windows sharing a store record a step once", (t) => {
   assert.equal(samples.Get().length, 1);
   assert.equal(b.stores.get("samples").Get().length, 1);
   const pill = b.pills[0].show({ sessionId: "ses_1" });
-  assert.doesNotMatch(pill.label, /2 steps/);
-  assert.equal(pill.rows.find((row) => row.id === "hour").detail, "125 tok/s (1 step)");
+  assert.equal(norm(pill.label), "~125.0 tok/s");
+  const sharedMenu = menuText(b, 0, "ses_1");
+  assert.match(sharedMenu, /125 tok\/s/);
+  assert.match(sharedMenu, /1 step/);
+  assert.doesNotMatch(sharedMenu, /2 steps/);
   a.dispose();
   b.dispose();
 });
@@ -775,7 +824,7 @@ test("settings page updates inline, pill and window options", (t) => {
   assert.deepEqual(rowIds, entries);
 
   const switches = findNodes(tree, (node) => node.type === "switch");
-  assert.equal(switches.length, 3);
+  assert.equal(switches.length, 4);
   switches[0].props.onChange({ checked: false });
   assert.equal(settings.Get().inline, false);
   switches[1].props.onChange({ checked: false });
@@ -784,6 +833,10 @@ test("settings page updates inline, pill and window options", (t) => {
   assert.equal(settings.Get().subagents, false);
   switches[2].props.onChange({ checked: true });
   assert.equal(settings.Get().subagents, true);
+  switches[3].props.onChange({ checked: true });
+  assert.equal(settings.Get().minimal, true);
+  switches[3].props.onChange({ checked: false });
+  assert.equal(settings.Get().minimal, false);
 
   const segmented = findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-window-segmented")[0];
   assert.equal(segmented.props.value, "12");
@@ -797,6 +850,12 @@ test("settings page updates inline, pill and window options", (t) => {
   assert.equal(settings.Get().liveSeconds, 1);
   liveSegmented.props.onChange({ value: "9" });
   assert.equal(settings.Get().liveSeconds, 1);
+  const chartSegmented = findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-chart-segmented")[0];
+  assert.equal(chartSegmented.props.value, "bars");
+  chartSegmented.props.onChange({ value: "line" });
+  assert.equal(settings.Get().chartType, "line");
+  chartSegmented.props.onChange({ value: "pie" });
+  assert.equal(settings.Get().chartType, "line");
 
   // Inline line hidden while off.
   startStep(h, { started: T0 });
@@ -811,8 +870,9 @@ test("settings page updates inline, pill and window options", (t) => {
   streamed(h, { ts: T0 + 1000 });
   ended(h, { output: 100, reasoning: 0 });
   tree = h.panels[0].render(h.view, { sessionId: "ses_1", width: 440, placement: "side" });
-  const bars = findNodes(tree, (node) => node.type === "box" && typeof node.props.help === "string");
-  assert.equal(bars.length, 24);
+  const chart = findNodes(tree, (node) => node.type === "chart")[0];
+  assert.ok(chart);
+  assert.equal(chart.props.kind, "line");
   h.dispose();
 });
 
@@ -825,16 +885,21 @@ test("configures inline, pills, subagents and windows directly from the Speed pa
 
   let tree = panel();
   const switches = findNodes(tree, (node) => node.type === "switch");
-  assert.equal(switches.length, 3);
+  assert.equal(switches.length, 4);
   switches[0].props.onChange({ checked: false });
   assert.equal(settings.Get().inline, false);
   switches[1].props.onChange({ checked: false });
   assert.equal(settings.Get().pill, false);
   switches[2].props.onChange({ checked: false });
   assert.equal(settings.Get().subagents, false);
+  switches[3].props.onChange({ checked: true });
+  assert.equal(settings.Get().minimal, true);
+  switches[3].props.onChange({ checked: false });
+  assert.equal(settings.Get().minimal, false);
   const live = findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-live")[0];
   live.props.onChange({ value: "3" });
   assert.equal(settings.Get().liveSeconds, 3);
+  assert.equal(findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-chart").length, 0);
   const history = findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-window")[0];
   history.props.onChange({ value: "48" });
   assert.equal(settings.Get().windowHours, 48);
@@ -843,7 +908,7 @@ test("configures inline, pills, subagents and windows directly from the Speed pa
 
   tree = panel();
   const again = findNodes(tree, (node) => node.type === "switch");
-  assert.deepEqual(again.map((node) => node.props.checked), [false, false, false]);
+  assert.deepEqual(again.map((node) => node.props.checked), [false, false, false, false]);
   assert.equal(findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-live")[0].props.value, "3");
   assert.equal(findNodes(tree, (node) => node.type === "segmented" && node.props.key === "tps-history-panel-window")[0].props.value, "48");
   assert.match(collectText(tree).join("\n"), /Panel settings/);
@@ -1036,16 +1101,19 @@ test("includes subagent live speed and history by default", (t) => {
   const inline = rootSlot.render(h.view, { sessionId: "ses_1", messageId: "root_msg", completed: false });
   assert.deepEqual(collectText(inline), ["~4 tok/s · 1 subagent"]);
   const pill = rootPill.show({ sessionId: "ses_1" });
-  assert.match(pill.label, /^~4 tok\/s$/);
-  assert.equal(pill.rows.find((row) => row.id === "live").detail, "4 tok/s");
-  assert.equal(pill.rows.find((row) => row.id === "model").detail, "opencode-go/deepseek-v4.1-flash");
-  assert.equal(pill.rows.find((row) => row.id === "subagents").detail, "1");
+  assert.equal(norm(pill.label), "~ 4.0 tok/s");
+  const rootMenu = menuText(h, 0, "ses_1");
+  assert.match(rootMenu, /4 tok\/s/);
+  assert.match(rootMenu, /opencode-go\/deepseek-v4\.1-flash/);
+  assert.match(rootMenu, /Active subagents/);
 
   const subPill = h.pills[1];
   const single = subPill.show({ sessionId: "ses_1" });
-  assert.equal(single.label, "1 subagent · ~4 tok/s");
+  assert.equal(norm(single.label), "1 subagent · ~ 4.0 tok/s");
   assert.equal(single.icon, "branch-out");
-  assert.deepEqual(single.rows, [{ id: "sub_1", label: "Researcher", detail: "~4 tok/s" }]);
+  const singleMenu = menuText(h, 1, "ses_1");
+  assert.match(singleMenu, /Researcher/);
+  assert.match(singleMenu, /~4 tok\/s/);
   assert.equal(subPill.show({ sessionId: "ses_other" }), null);
 
   const tree = panel.render(h.view, { sessionId: "ses_1", width: 440, placement: "side" });
@@ -1065,11 +1133,10 @@ test("includes subagent live speed and history by default", (t) => {
     ["~16 tok/s · 2 subagents"],
   );
   const both = subPill.show({ sessionId: "ses_1" });
-  assert.equal(both.label, "2 subagents · ~10 tok/s");
-  assert.deepEqual(both.rows.map((row) => [row.label, row.detail]), [
-    ["Researcher", "~4 tok/s"],
-    ["Coder", "~12 tok/s"],
-  ]);
+  assert.equal(norm(both.label), "2 subagents · ~ 10.0 tok/s");
+  const bothMenu = menuText(h, 1, "ses_1");
+  assert.match(bothMenu, /Researcher[\s\S]*~4 tok\/s/);
+  assert.match(bothMenu, /Coder[\s\S]*~12 tok\/s/);
 
   // Completing the first subagent step records it in shared history.
   streamed(h, { sessionID: "sub_1", msg: "submsg_1", ts: T0 + 2000 });
@@ -1309,8 +1376,8 @@ test("remote-origin fallback lists existing descendants without session.created"
     ["~4 tok/s · 1 subagent"],
   );
   const pill = h.pills[1].show({ sessionId: "ses_root" });
-  assert.equal(pill.label, "1 subagent · ~4 tok/s");
-  assert.equal(pill.rows[0].label, "Existing");
+  assert.equal(norm(pill.label), "1 subagent · ~ 4.0 tok/s");
+  assert.match(menuText(h, 1, "ses_root"), /Existing/);
   h.dispose();
 });
 
@@ -1332,7 +1399,7 @@ test("streaming descendants win over 128 inactive siblings in large families", (
     collectText(h.slots[0].render(h.view, { sessionId: "ses_root", messageId: "root_msg", completed: false })),
     ["~4 tok/s · 1 subagent"],
   );
-  assert.equal(h.pills[1].show({ sessionId: "ses_root" }).label, "1 subagent · ~4 tok/s");
+  assert.equal(norm(h.pills[1].show({ sessionId: "ses_root" }).label), "1 subagent · ~ 4.0 tok/s");
   h.dispose();
 });
 
@@ -1367,6 +1434,170 @@ test("invalidates memoized inline and panel views when the active server changes
     collectText(h.slots[0].render(h.view, { sessionId: "ses_1", messageId: "msg_b", completed: false })),
     ["~12 tok/s"],
   );
+  h.dispose();
+});
+
+test("keeps the main pill label fixed-width across speeds and locales", (t) => {
+  const T0 = makeT0();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
+  const h = createHarness();
+  const labels = new Set();
+  const visible = new Set();
+  const widths = [];
+  const samples = h.stores.get("samples");
+  const cases = [
+    [40, 10000, "~ 4.0 tok/s"],
+    [1234, 10000, "~123.4 tok/s"],
+    [1111, 10000, "~111.1 tok/s"],
+    [4444, 10000, "~444.4 tok/s"],
+    [9999, 10000, "~999.9 tok/s"],
+  ];
+  for (const [tokens, ms, expected] of cases) {
+    samples.Set([{ t: T0 - 60000, tokens, ms, model: "openai/gpt-6.3-astra", id: "x" + tokens }]);
+    const label = h.pills[0].show({ sessionId: "ses_1" }).label;
+    assert.ok(label.includes("\u200b"), "glyphs are isolated with zero-width separators");
+    labels.add(label);
+    visible.add(norm(label));
+    widths.push(labelNumberWidth(label));
+    assert.equal(norm(label), expected);
+  }
+  assert.equal(labels.size, cases.length);
+  assert.equal(visible.size, cases.length);
+  assert.ok(Math.max(...widths) - Math.min(...widths) < 0.3, "rendered width must stay within a subpixel range");
+
+  h.i18n.setLocale("es");
+  samples.Set([{ t: T0 - 60000, tokens: 1234, ms: 10000, model: "openai/gpt-6.3-astra", id: "es1" }]);
+  const spanishLabel = h.pills[0].show({ sessionId: "ses_1" }).label;
+  assert.equal(norm(spanishLabel), "~123,4 tok/s");
+  widths.push(labelNumberWidth(spanishLabel));
+  assert.ok(Math.max(...widths) - Math.min(...widths) < 0.3);
+  h.dispose();
+});
+
+test("pill menu shows the full model and last-hour average on wrapped lines", (t) => {
+  const T0 = makeT0();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
+  const h = createHarness();
+  const longModel = "openai/gpt-6.3-astra-" + "very-long-model-variant-".repeat(3);
+  h.stores.get("samples").Set([
+    { t: T0 - 10 * 60000, tokens: 3000, ms: 60000, model: longModel, id: "long" },
+  ]);
+  const tree = menuTree(h, 0, "ses_1");
+  const text = collectText(tree).join("\n");
+  assert.ok(text.includes(longModel), "full model name must be present");
+  assert.match(text, /50 tok\/s/);
+  assert.match(text, /1 step/);
+  assert.match(text, /Last hour average/);
+  const texts = findNodes(tree, (node) => node.type === "text");
+  const modelNode = texts.find((node) => node.children[0] === longModel);
+  assert.ok(modelNode);
+  assert.equal(modelNode.props.wrap, true);
+  assert.notEqual(modelNode.props.truncate, true);
+  assert.notEqual(modelNode.props.noWrap, true);
+  const hourValue = texts.find((node) => String(node.children[0]).includes("50 tok/s"));
+  assert.ok(hourValue);
+  assert.equal(hourValue.props.wrap, true);
+  const open = findNodes(tree, (node) => node.type === "row" && node.props.label === "Open Speed")[0];
+  open.props.onPress();
+  assert.deepEqual(h.opened, ["main"]);
+  h.dispose();
+});
+
+test("minimal view pins a clickable tok/s on the Working line and hides pills", (t) => {
+  const T0 = makeT0();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
+  const h = createHarness();
+  const settings = h.stores.get("settings");
+  settings.Set({ ...settings.Get(), minimal: true });
+  const subModel = { providerID: "opencode-go", id: "deepseek-v4.1-flash" };
+  h.emit("session.created", { sessionID: "sub_m", parentID: "ses_1" });
+
+  startStep(h, { sessionID: "sub_m", msg: "sub_m1", started: T0, model: subModel });
+  t.mock.timers.tick(1000);
+  firstToken(h, { sessionID: "sub_m", msg: "sub_m1", ts: T0 + 1000 });
+  t.mock.timers.tick(500);
+  h.emit("session.text.delta", { sessionID: "sub_m", assistantMessageID: "sub_m1", delta: "12345678" });
+
+  assert.equal(h.pills[0].show({ sessionId: "ses_1" }), null);
+  assert.equal(h.pills[1].show({ sessionId: "ses_1" }), null);
+  const node = h.slots[0].render(h.view, { sessionId: "ses_1", messageId: "root_msg", completed: false });
+  assert.equal(node.type, "row");
+  assert.deepEqual(node.props.pin, { top: -29, right: 0 });
+  assert.equal(node.props.role, "button");
+  assert.equal(node.props.cursor, "pointer");
+  assert.deepEqual(collectText(node), ["~4 tok/s"]);
+  node.props.onPress();
+  assert.deepEqual(h.opened, ["main"]);
+
+  // Outside minimal mode the regular inline line returns.
+  settings.Set({ ...settings.Get(), minimal: false });
+  const normal = h.slots[0].render(h.view, { sessionId: "ses_1", messageId: "root_msg", completed: false });
+  assert.equal(normal.type, "text");
+  assert.deepEqual(collectText(normal), ["~4 tok/s · 1 subagent"]);
+  h.dispose();
+});
+
+test("switches the history chart between bars, line, sparkline and token volume", (t) => {
+  const T0 = makeT0();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
+  const h = createHarness();
+  const settings = h.stores.get("settings");
+  h.stores.get("samples").Set([
+    { t: T0 - 30 * 60000, tokens: 1200, ms: 60000, model: "openai/gpt-6.3-astra", id: "c1" },
+    { t: T0 - 90 * 60000, tokens: 600, ms: 60000, model: "openai/gpt-6.3-astra", id: "c2" },
+  ]);
+  const expected = {
+    bars: { kind: "bar", max: 20 },
+    line: { kind: "line", max: 20 },
+    sparkline: { kind: "sparkline", max: 20 },
+    volume: { kind: "bar", max: 1200 },
+  };
+  for (const [type, info] of Object.entries(expected)) {
+    settings.Set({ ...settings.Get(), chartType: type });
+    const tree = h.panels[0].render(h.view, { sessionId: "ses_1", width: 440, placement: "side" });
+    const chart = findNodes(tree, (node) => node.type === "chart")[0];
+    assert.ok(chart, `chart missing for ${type}`);
+    assert.equal(chart.props.kind, info.kind);
+    assert.equal(chart.props.height, info.kind === "sparkline" ? 56 : 120);
+    assert.equal(chart.props.h, info.kind === "sparkline" ? 56 : 120);
+    assert.deepEqual(chart.props.labels, new Array(12).fill(""));
+    assert.equal(chart.props.series.length, 1);
+    assert.equal(Math.max(...chart.props.series[0].values), info.max);
+  }
+  h.dispose();
+});
+
+test("places the chart controls above the chart and panel settings at the bottom", (t) => {
+  const T0 = makeT0();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
+  const h = createHarness();
+  h.stores.get("samples").Set([
+    { t: T0 - 30 * 60000, tokens: 1200, ms: 60000, model: "openai/gpt-6.3-astra", id: "o1" },
+  ]);
+  const tree = h.panels[0].render(h.view, { sessionId: "ses_1", width: 440, placement: "side" });
+  const texts = collectText(tree);
+  const joined = texts.join("\n");
+  const chartHeaderIndex = texts.findIndex((text) => /^Bars$/.test(text));
+  const chartIndex = texts.indexOf("Hourly average") >= 0 ? 0 : 0;
+  const historyIndex = texts.indexOf("Recorded history");
+  const settingsIndex = texts.indexOf("Panel settings");
+  assert.ok(chartHeaderIndex >= 0, "chart mode line missing");
+  assert.ok(historyIndex > chartHeaderIndex, "history summary must be below the chart header");
+  assert.ok(settingsIndex > historyIndex, "panel settings must be at the bottom");
+  assert.match(joined, /Panel settings/);
+  const nodes = findNodes(tree, (node) => node.type === "chart");
+  assert.equal(nodes.length, 1);
+  const modeRow = findNodes(tree, (node) => node.type === "row" && node.props.key === "tps-chart-bars")[0];
+  assert.ok(modeRow);
+  // The line above the chart switches the chart/data type, like Context's Added | Total | Cache line.
+  findNodes(tree, (node) => node.type === "row" && node.props.key === "tps-chart-line")[0].props.onPress();
+  assert.equal(h.stores.get("settings").Get().chartType, "line");
+  const nextTree = h.panels[0].render(h.view, { sessionId: "ses_1", width: 440, placement: "side" });
+  assert.equal(findNodes(nextTree, (node) => node.type === "chart")[0].props.kind, "line");
+  findNodes(nextTree, (node) => node.type === "row" && node.props.key === "tps-chart-volume")[0].props.onPress();
+  assert.equal(h.stores.get("settings").Get().chartType, "volume");
+  const volumeTree = h.panels[0].render(h.view, { sessionId: "ses_1", width: 440, placement: "side" });
+  assert.equal(Math.max(...findNodes(volumeTree, (node) => node.type === "chart")[0].props.series[0].values), 1200);
   h.dispose();
 });
 
