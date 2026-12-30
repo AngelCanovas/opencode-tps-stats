@@ -233,7 +233,10 @@ function createHarness(shared = {}) {
             if (shared.rejectWildcard && options && options.server === "*") return [];
             return sessions.list;
           },
-          Get: (id) => sessions.list.find((session) => session.id === id && (!session.serverId || session.serverId === activeServer)) || null,
+          Get: (id, server) => {
+            if (typeof server !== "string" || !server) return null;
+            return sessions.list.find((session) => session.id === id && (session.serverId || "local") === server) || null;
+          },
           Changed: sessions.changed,
         };
       }
@@ -2000,6 +2003,89 @@ test("chart clicks select hourly intervals and show chronological step statistic
   h.dispose();
 });
 
+test("details dialog supports 5h and 24h chart ranges with a bounded maximum", (t) => {
+  const hadTz = Object.prototype.hasOwnProperty.call(process.env, "TZ");
+  const previousTz = process.env.TZ;
+  process.env.TZ = "Europe/Madrid";
+  let h = null;
+  try {
+    const T0 = new Date(2026, 11, 30, 10, 5, 0).getTime();
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: T0 });
+    h = createHarness();
+    const settings = h.stores.get("settings");
+    h.stores.get("samples").Set([
+      { t: T0 - 1000, tokens: 120, ms: 1000, model: "openai/gpt-6.3-astra", id: "r1" },
+      { t: T0 - 2 * HOUR, tokens: 60, ms: 1000, model: "openai/gpt-6.3-astra", id: "r2" },
+    ]);
+    const panel = () => h.panels[0].render(h.view, { sessionId: "ses_1", width: 440, placement: "side", height: 600 });
+    const dialog = h.dialogs.find((d) => d.id === "interval");
+    const openDetails = () => {
+      findNodes(panel(), (n) => n.props?.key === "tps-interval-details")[0].props.onPress();
+      return h.dialogCalls[h.dialogCalls.length - 1];
+    };
+
+    settings.Set({ ...settings.Get(), interval: 18000 });
+    let call = openDetails();
+    assert.equal(call.data.end - call.data.start, 48 * 5 * HOUR);
+    let tree = dialog.render(h.view, call);
+    assert.ok(tree);
+    let text = collectText(tree).join("\n");
+    assert.ok(text.includes("gpt-6.3-astra"));
+    assert.ok(text.includes("90 tok/s"));
+
+    settings.Set({ ...settings.Get(), interval: 86400 });
+    call = openDetails();
+    assert.equal(call.data.end - call.data.start, 48 * 24 * HOUR);
+    tree = dialog.render(h.view, call);
+    assert.ok(tree);
+    text = collectText(tree).join("\n");
+    assert.ok(text.includes("gpt-6.3-astra"));
+    assert.ok(text.includes("90 tok/s"));
+
+    const day = 86400000;
+    const end = T0 - 1000;
+    assert.ok(dialog.render(h.view, { data: { start: end - 49 * day, end } }));
+    assert.equal(dialog.render(h.view, { data: { start: end - 49 * day - 1, end } }), null);
+    assert.equal(dialog.render(h.view, { data: { start: end - 60 * day, end } }), null);
+    assert.equal(dialog.render(h.view, { data: { start: end, end } }), null);
+    assert.equal(dialog.render(h.view, { data: { start: end, end: end - 1 } }), null);
+    assert.equal(dialog.render(h.view, { data: { start: "bad", end } }), null);
+  } finally {
+    if (h) h.dispose();
+    if (hadTz) process.env.TZ = previousTz;
+    else delete process.env.TZ;
+  }
+});
+
+test("24h details dialog accepts the extra hour of a DST fall-back range", (t) => {
+  const hadTz = Object.prototype.hasOwnProperty.call(process.env, "TZ");
+  const previousTz = process.env.TZ;
+  process.env.TZ = "Europe/Madrid";
+  let h = null;
+  try {
+    const T0 = new Date(2026, 9, 25, 0, 30, 0).getTime();
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: T0 });
+    h = createHarness();
+    const settings = h.stores.get("settings");
+    settings.Set({ ...settings.Get(), interval: 86400 });
+    h.stores.get("samples").Set([
+      { t: T0 - 1000, tokens: 90, ms: 1000, model: "openai/gpt-6.3-astra", id: "dst" },
+    ]);
+    const panel = h.panels[0].render(h.view, { sessionId: "ses_1", width: 440, placement: "side", height: 600 });
+    findNodes(panel, (n) => n.props?.key === "tps-interval-details")[0].props.onPress();
+    const call = h.dialogCalls[h.dialogCalls.length - 1];
+    assert.equal(call.data.end - call.data.start, 48 * 24 * HOUR + HOUR);
+    const dialog = h.dialogs.find((d) => d.id === "interval");
+    const text = collectText(dialog.render(h.view, call)).join("\n");
+    assert.ok(text.includes("gpt-6.3-astra"));
+    assert.ok(text.includes("90 tok/s"));
+  } finally {
+    if (h) h.dispose();
+    if (hadTz) process.env.TZ = previousTz;
+    else delete process.env.TZ;
+  }
+});
+
 test("inline mode moves quota beside live tok/s and clears the prompt", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
@@ -2320,6 +2406,9 @@ test("panel header shows context cache usage percent and used / model total", (t
     usage: { input: 20000, cacheRead: 30000, cacheWrite: 5000, output: 0, reasoning: 0 },
     usageProviderId: "opencode-go", usageModelId: "deepseek-v4.1-flash",
   });
+  h.stores.get("samples").Set([
+    { t: T0 - 1000, tokens: 100, ms: 1000, model: "opencode-go/deepseek-v4.1-flash", id: "ctx" },
+  ]);
   const render = () => h.panels[0].render(h.view, { sessionId: "ses_1", width: 440, placement: "side" });
   let tree = render();
   let text = collectText(tree);

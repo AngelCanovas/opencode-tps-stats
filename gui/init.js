@@ -28,6 +28,7 @@ const HOUR = 3600000;
 const INTERVAL_OPTIONS = [60, 300, 1800, 3600, 18000, 86400];
 const INTERVAL_KEYS = { 60: "1m", 300: "5m", 1800: "30m", 3600: "1h", 18000: "5h", 86400: "24h" };
 const CHART_BUCKETS = 48;
+const MAX_DIALOG_RANGE = Math.max(...INTERVAL_OPTIONS) * 1000 * CHART_BUCKETS + 86400000; // largest chart window plus one day of DST slack
 const SECTIONS = ["history", "models", "hourly", "config"];
 const LIVE_OPTIONS = [1, 2, 3];
 const CHART_OPTIONS = ["bars", "line", "candles", "sparkline", "volume"];
@@ -1657,7 +1658,9 @@ module.exports = plugin.defineWindow((ctx) => {
 
   function intervalDialog(view, props) {
     const { start, end } = props.data || {};
-    if (!isServerTime(start) || !isServerTime(end) || end <= start || end - start > 48 * HOUR) return null;
+    // The final daily bucket ends at local midnight, up to 25 hours away on a DST fall-back day.
+    if (!isServerTime(start) || !Number.isSafeInteger(end) || end > Date.now() + 25 * HOUR ||
+        end <= start || end - start > MAX_DIALOG_RANGE) return null;
     const rows = readHistory().filter((x) => x.t >= start && x.t < end).sort((a, b) => a.t - b.t);
     const stamp = (t) => `${I18n.Date(t, "monthDay")} ${I18n.Date(t, "time")}`;
     const header = ui.dialogHeader({
@@ -2189,7 +2192,7 @@ module.exports = plugin.defineWindow((ctx) => {
               const summary = liveSummary(sid);
               const current = summary.current;
               const { all, recent, buckets, models } = totals();
-              const active = buckets.filter((b) => b.count).reverse();
+              const activeBuckets = buckets.filter((b) => b.count).reverse();
               const header = [
                 ui.text(current != null ? I18n.T("pill.liveLabel", { value: rate(current) }) : I18n.T("panel.idle"), {
                   ...LINE, size: 16, weight: "medium", lineHeight: 20, tabular: true, noWrap: true, shrink: false,
@@ -2284,8 +2287,8 @@ module.exports = plugin.defineWindow((ctx) => {
                     };
                   }), view)));
                 }
-                if (active.length) {
-                  body.push(disclosure(view, "hourly", I18n.T("panel.intervalHint", { interval: intervalLabel(curSettings.interval), count: I18n.Number(CHART_BUCKETS) }), () => section(active.map((b) => ({
+                if (activeBuckets.length) {
+                  body.push(disclosure(view, "hourly", I18n.T("panel.intervalHint", { interval: intervalLabel(curSettings.interval), count: I18n.Number(CHART_BUCKETS) }), () => section(activeBuckets.map((b) => ({
                     id: `bucket:${b.start}:${b.end}`, icon: "clock", label: b.label, value: rate(b.avg),
                     detail: compact ? steps(b.count) : I18n.T("panel.rowDetail", { steps: steps(b.count), tokens: I18n.Number(b.tokens) }),
                     expand: true,
