@@ -112,5 +112,6 @@
   "panel.compactionNever": "Sin compactaciones registradas",
   "panel.compactionTokens": "Tokens usados: {{value}}",
   "panel.compactionCost": "Coste: ${{value}}",
-  "quota.month": "{{percent}}% 30d"
+  "quota.month": "{{percent}}% 30d",
+  "panel.contextUsed": "Contexto usado: {{percent}} % · {{used}} / {{limit}} tokens"
 }

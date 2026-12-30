@@ -50,6 +50,7 @@ function makeUi() {
     segmented: (props) => node("segmented", props, []),
     collapsible: (props, children) => node("collapsible", props, [props.title, props.badge, ...children]),
     canvas: (props) => node("canvas", props, []),
+    progressCircle: (props) => node("progressCircle", props, []),
     icon: (name, props) => node("icon", { name, ...(props || {}) }, []),
     dialogHeader: (props) => node("dialogHeader", props, [props.title, props.description]),
     settingsRow: (props, control) => node("settingsRow", props, [control].filter(Boolean)),
@@ -166,9 +167,11 @@ function createHarness(shared = {}) {
   const subs = [];
   const opened = [];
   const toggled = [];
+  const popoverCalls = [];
   const signals = [];
   const slots = [];
   const pills = [];
+  const popovers = [];
   const dialogs = [];
   const panels = [];
   const commands = [];
@@ -234,6 +237,11 @@ function createHarness(shared = {}) {
           Changed: sessions.changed,
         };
       }
+      if (name === "Models") {
+        return {
+          Get: () => typeof shared.modelInfo === "function" ? shared.modelInfo() : (shared.modelInfo || null),
+        };
+      }
       if (name === "I18n") return i18n;
       if (name === "Store") {
         return {
@@ -264,6 +272,14 @@ function createHarness(shared = {}) {
           },
         };
       }
+      if (name === "Popover") {
+        return {
+          Toggle: (spec) => popoverCalls.push({ action: "toggle", ...spec }),
+          Open: (spec) => popoverCalls.push({ action: "open", ...spec }),
+          Close: () => popoverCalls.push({ action: "close" }),
+          IsOpen: () => false,
+        };
+      }
       throw new Error(`unexpected service: ${name}`);
     },
     CreateSignal() {
@@ -273,6 +289,7 @@ function createHarness(shared = {}) {
     },
     AddSlot: (spec) => contribution(slots, spec),
     AddComposerPill: (spec) => contribution(pills, spec),
+    AddPopover: (spec) => contribution(popovers, spec),
     AddDialog: (spec) => contribution(dialogs, spec),
     AddPanel: (spec) => contribution(panels, spec),
     AddCommand: (spec) => contribution(commands, spec),
@@ -301,6 +318,8 @@ function createHarness(shared = {}) {
     subs,
     slots,
     pills,
+    popovers,
+    popoverCalls,
     dialogs,
     panels,
     commands,
@@ -379,26 +398,6 @@ const norm = (text) =>
     .replace(/\s+/g, " ")
     .trim();
 
-const LABEL_W = {
-  0: 0, 1: -2.94, 2: -0.32, 3: -0.19, 4: 0.17,
-  5: -0.51, 6: -0.16, 7: -0.9, 8: -0.18, 9: -0.16,
-  "\u00a0": -4.69, "\u200a": 1.122, "\u2009": 2.278,
-  "\u2006": 2.12, "\u2005": 3.21, "\u2000": 7.096, "\u2007": 8.384,
-};
-
-function labelNumberWidth(label) {
-  const text = String(label);
-  const body = text.slice(text.indexOf("~") + 1, text.indexOf(" tok/s"));
-  const tail = text.slice(text.indexOf(" tok/s") + " tok/s".length);
-  let width = 0;
-  for (const ch of body + tail) {
-    if (ch === "\u200b" || ch === "." || ch === ",") continue;
-    if (!(ch in LABEL_W)) throw new Error("unexpected label character " + JSON.stringify(ch));
-    width += LABEL_W[ch];
-  }
-  return width;
-}
-
 function menuText(h, pillIndex, sessionId) {
   const pill = h.pills[pillIndex];
   return collectText(pill.renderMenu(h.view, { sessionId })).join("\n");
@@ -406,6 +405,36 @@ function menuText(h, pillIndex, sessionId) {
 
 function menuTree(h, pillIndex, sessionId) {
   return h.pills[pillIndex].renderMenu(h.view, { sessionId });
+}
+
+function toolbarSlot(h) {
+  return h.slots.find((entry) => entry.at === "composer.toolbar");
+}
+
+function capsuleTree(h, sessionId, props = {}) {
+  const slot = h.slots.find((entry) => entry.at === "composer.before");
+  return slot ? slot.render(h.view, { sessionId, ...props }) : null;
+}
+
+function capsuleNode(h, sessionId, props = {}) {
+  const tree = capsuleTree(h, sessionId, props);
+  return tree ? findNodes(tree, (node) => node.props && node.props.key === "tps-pill-capsule")[0] || null : null;
+}
+
+function pillTexts(node) {
+  return node ? collectText(node).filter((part) => part !== " · ") : [];
+}
+
+function pillPopover(h) {
+  return h.popovers.find((entry) => entry.id === "pill-details");
+}
+
+function pillPopoverTree(h, sessionId) {
+  return pillPopover(h).render(h.view, { data: { sessionId } });
+}
+
+function pillPopoverText(h, sessionId) {
+  return collectText(pillPopoverTree(h, sessionId)).join("\n");
 }
 
 const makeT0 = () => new Date(2026, 11, 30, 10, 5, 0).getTime();
@@ -481,11 +510,13 @@ test("metadata, manifest and locale catalogs are consistent", () => {
 
 test("registers slot, pill, panel, command, settings page and keyboard shortcut", () => {
   const h = createHarness();
-  assert.equal(h.slots.length, 2);
-  assert.equal(h.slots[0].at, "session.message.footer");
-  assert.equal(h.pills.length, 2);
-  assert.deepEqual(h.pills.map((pill) => pill.id), ["speed", "subagents"]);
+  assert.equal(h.slots.length, 3);
+  assert.deepEqual(h.slots.map((slot) => slot.at), ["session.message.footer", "composer.toolbar", "composer.before"]);
+  assert.equal(h.pills.length, 1);
+  assert.deepEqual(h.pills.map((pill) => pill.id), ["subagents"]);
   assert.ok(h.pills.every((pill) => typeof pill.renderMenu === "function"));
+  assert.equal(h.popovers.length, 1);
+  assert.equal(h.popovers[0].id, "pill-details");
   assert.equal(h.panels.length, 1);
   assert.equal(h.panels[0].id, "main");
   assert.equal(h.panels[0].title, "Token stats");
@@ -545,10 +576,9 @@ test("shows a live estimate, throttles redraws, expires when stale and falls bac
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
   const h = classic(createHarness());
   const slot = h.slots[0];
-  const pill = h.pills[0];
   const sessions = { sessionId: "ses_1", messageId: "msg_1" };
 
-  assert.equal(pill.show({ sessionId: "ses_other" }), null);
+  assert.equal(capsuleNode(h, "ses_other"), null);
   assert.equal(slot.render(h.view, { ...sessions, completed: false }), null);
 
   startStep(h);
@@ -591,13 +621,15 @@ test("shows a live estimate, throttles redraws, expires when stale and falls bac
   t.mock.timers.tick(100);
   assert.ok(signal.Version() > afterA, "coalesced redraw runs on the trailing timer");
 
-  const livePill = pill.show({ sessionId: "ses_1" });
-  assert.match(norm(livePill.label), /^~ \d+\.\d tok\/s$/);
-  assert.ok(livePill.label.includes("\u200b"));
-  assert.equal(livePill.rows, undefined);
-  const liveMenu = menuText(h, 0, "ses_1");
+  const liveNode = capsuleNode(h, "ses_1");
+  const liveParts = pillTexts(liveNode);
+  assert.equal(liveParts.length, 1);
+  assert.match(norm(liveParts[0]), /^~\d+\.\d tok\/s$/);
+  assert.ok(!liveParts[0].includes("\u200b"));
+  assert.match(liveNode.props.label, /^Live estimate: /);
+  const liveMenu = pillPopoverText(h, "ses_1");
   assert.match(liveMenu, /openai\/gpt-6\.3-astra/);
-  const openRow = findNodes(menuTree(h, 0, "ses_1"), (node) => node.type === "row" && node.props.label === "Open stats")[0];
+  const openRow = findNodes(pillPopoverTree(h, "ses_1"), (node) => node.type === "row" && node.props.label === "Open stats")[0];
   assert.ok(openRow);
   openRow.props.onPress();
   assert.deepEqual(h.opened, ["main"]);
@@ -605,7 +637,7 @@ test("shows a live estimate, throttles redraws, expires when stale and falls bac
   // Stale after LIVE_STALE_MS without deltas: the estimate disappears and no history exists.
   t.mock.timers.tick(5000);
   assert.equal(slot.render(h.view, { ...sessions, completed: false }), null);
-  assert.equal(pill.show({ sessionId: "ses_1" }), null);
+  assert.equal(capsuleNode(h, "ses_1"), null);
   h.dispose();
 });
 
@@ -694,10 +726,8 @@ test("records exact weighted samples and uses hidden-reasoning / burst rules", (
     { t: now - 10 * 60000, tps: 2000, model: "openai/gpt-6.3-astra", tokens: 40, ms: 20, id: "local:b" },
     { t: now - 2 * HOUR, tps: 100, model: "opencode-go/deepseek", tokens: 100, ms: 1000, id: "local:c" },
   ]);
-  const pill = h.pills[0];
-  const avgPill = pill.show({ sessionId: "ses_1" });
-  assert.equal(norm(avgPill.label), "~ 50.6 tok/s");
-  const avgMenu = menuText(h, 0, "ses_1");
+  assert.deepEqual(pillTexts(capsuleNode(h, "ses_1")).map(norm), ["~50.6 tok/s"]);
+  const avgMenu = pillPopoverText(h, "ses_1");
   assert.match(avgMenu, /50\.6 tok\/s/);
   assert.match(avgMenu, /2 steps/);
   assert.match(avgMenu, /100 tok\/s/);
@@ -785,9 +815,8 @@ test("two windows sharing a store record a step once", (t) => {
   assert.equal(samples.Get().length, 1);
   assert.equal(b.stores.get("samples").Get().length, 1);
   assert.equal(b.stores.get("averages").Get()[0].tokens, 50);
-  const pill = b.pills[0].show({ sessionId: "ses_1" });
-  assert.equal(norm(pill.label), "~125.0 tok/s");
-  const sharedMenu = menuText(b, 0, "ses_1");
+  assert.deepEqual(pillTexts(capsuleNode(b, "ses_1")).map(norm), ["~125.0 tok/s"]);
+  const sharedMenu = pillPopoverText(b, "ses_1");
   assert.match(sharedMenu, /125 tok\/s/);
   assert.match(sharedMenu, /1 step/);
   assert.doesNotMatch(sharedMenu, /2 steps/);
@@ -914,7 +943,7 @@ test("settings page updates display, quota, interval and chart options", (t) => 
   t.mock.timers.tick(300);
   h.emit("session.text.delta", { sessionID: "ses_1", assistantMessageID: "msg_1", delta: "12345678" });
   assert.equal(h.slots[0].render(h.view, { sessionId: "ses_1", messageId: "msg_1", completed: false }), null);
-  assert.equal(h.pills[0].show({ sessionId: "ses_1" }), null);
+  assert.equal(capsuleNode(h, "ses_1"), null);
 
   t.mock.timers.tick(200);
   streamed(h, { ts: T0 + 1000 });
@@ -1146,7 +1175,6 @@ test("includes subagent live speed and history by default", (t) => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
   const h = classic(createHarness());
   const rootSlot = h.slots[0];
-  const rootPill = h.pills[0];
   const panel = h.panels[0];
 
   h.emit("session.created", { sessionID: "sub_1", parentID: "ses_1" });
@@ -1163,18 +1191,17 @@ test("includes subagent live speed and history by default", (t) => {
 
   const inline = rootSlot.render(h.view, { sessionId: "ses_1", messageId: "root_msg", completed: false });
   assert.deepEqual(collectText(inline), ["~4 tok/s · 1 subagent"]);
-  const pill = rootPill.show({ sessionId: "ses_1" });
-  assert.equal(norm(pill.label), "~ 4.0 tok/s");
-  const rootMenu = menuText(h, 0, "ses_1");
+  assert.deepEqual(pillTexts(capsuleNode(h, "ses_1")).map(norm), ["~4.0 tok/s"]);
+  const rootMenu = pillPopoverText(h, "ses_1");
   assert.match(rootMenu, /4 tok\/s/);
   assert.match(rootMenu, /opencode-go\/deepseek-v4\.1-flash/);
   assert.match(rootMenu, /Active subagents/);
 
-  const subPill = h.pills[1];
+  const subPill = h.pills[0];
   const single = subPill.show({ sessionId: "ses_1" });
   assert.equal(norm(single.label), "1 subagent · ~ 4.0 tok/s");
   assert.equal(single.icon, "branch-out");
-  const singleMenu = menuText(h, 1, "ses_1");
+  const singleMenu = menuText(h, 0, "ses_1");
   assert.match(singleMenu, /Researcher/);
   assert.match(singleMenu, /~4 tok\/s/);
   assert.equal(subPill.show({ sessionId: "ses_other" }), null);
@@ -1197,7 +1224,7 @@ test("includes subagent live speed and history by default", (t) => {
   );
   const both = subPill.show({ sessionId: "ses_1" });
   assert.equal(norm(both.label), "2 subagents · ~ 10.0 tok/s");
-  const bothMenu = menuText(h, 1, "ses_1");
+  const bothMenu = menuText(h, 0, "ses_1");
   assert.match(bothMenu, /Researcher[\s\S]*~4 tok\/s/);
   assert.match(bothMenu, /Coder[\s\S]*~12 tok\/s/);
 
@@ -1230,6 +1257,7 @@ test("excludes subagents from live speed and history when the setting is off", (
   h.emit("session.text.delta", { sessionID: "sub_off", assistantMessageID: "submsg_off", delta: "12345678" });
 
   assert.equal(h.slots[0].render(h.view, { sessionId: "ses_1", messageId: "root_msg", completed: false }), null);
+  assert.equal(capsuleNode(h, "ses_1"), null);
   assert.equal(h.pills[0].show({ sessionId: "ses_1" }), null);
   assert.ok(h.slots[0].render(h.view, { sessionId: "sub_off", messageId: "submsg_off", completed: false }));
 
@@ -1257,6 +1285,7 @@ test("excludes subagents from live speed and history when the setting is off", (
   t.mock.timers.tick(400);
   h.emit("session.text.delta", { sessionID: "sub_off", assistantMessageID: "submsg_on", delta: "12345678" });
   assert.ok(h.pills[0].show({ sessionId: "ses_1" }));
+  assert.ok(capsuleNode(h, "ses_1"));
   streamed(h, { sessionID: "sub_off", msg: "submsg_on", ts: T0 + 3500 });
   ended(h, { output: 25, reasoning: 0 }, { sessionID: "sub_off", msg: "submsg_on" });
   assert.equal(h.stores.get("samples").Get().length, 2);
@@ -1370,7 +1399,7 @@ test("falls back to origin-scoped subscriptions when wildcard access is rejected
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
   const h = withInline(createHarness({ rejectWildcard: true }));
-  assert.equal(h.slots.length, 2);
+  assert.equal(h.slots.length, 3);
   assert.equal(h.panels.length, 1);
   assert.ok(h.subs.length > 0);
   assert.ok(h.subs.every((sub) => sub.options === undefined));
@@ -1398,6 +1427,7 @@ test("does not show live state from another server with the same session id", (t
   t.mock.timers.tick(500);
   h.emit("session.text.delta", { sessionID: "ses_same", assistantMessageID: "msg_b", delta: "12345678" }, { serverId: "srvB" });
   assert.equal(h.slots[0].render(h.view, { sessionId: "ses_same", messageId: "msg_b", completed: false }), null);
+  assert.equal(capsuleNode(h, "ses_same"), null);
   assert.equal(h.pills[0].show({ sessionId: "ses_same" }), null);
   h.dispose();
 });
@@ -1418,7 +1448,7 @@ test("withdraws every contribution and stops timers on dispose", (t) => {
   assert.equal(h.panels.length, 0);
   assert.equal(h.commands.length, 0);
   assert.equal(h.settingsPages.length, 0);
-  assert.deepEqual(new Set(h.withdrawing), new Set(["live-tps", "session-average", "interval", "speed", "subagents", "main", "toggle", "panel-launcher", "settings"]));
+  assert.deepEqual(new Set(h.withdrawing), new Set(["live-tps", "session-average", "interval", "pill-details", "speed-capsule", "subagents", "main", "toggle", "panel-launcher", "settings"]));
   t.mock.timers.tick(2 * HOUR);
   assert.equal(h.subs.length, 0);
 });
@@ -1437,9 +1467,9 @@ test("remote-origin fallback lists existing descendants without session.created"
     collectText(h.slots[0].render(h.view, { sessionId: "ses_root", messageId: "root_msg", completed: false })),
     ["~4 tok/s · 1 subagent"],
   );
-  const pill = h.pills[1].show({ sessionId: "ses_root" });
+  const pill = h.pills[0].show({ sessionId: "ses_root" });
   assert.equal(norm(pill.label), "1 subagent · ~ 4.0 tok/s");
-  assert.match(menuText(h, 1, "ses_root"), /Existing/);
+  assert.match(menuText(h, 0, "ses_root"), /Existing/);
   h.dispose();
 });
 
@@ -1461,7 +1491,7 @@ test("streaming descendants win over 128 inactive siblings in large families", (
     collectText(h.slots[0].render(h.view, { sessionId: "ses_root", messageId: "root_msg", completed: false })),
     ["~4 tok/s · 1 subagent"],
   );
-  assert.equal(norm(h.pills[1].show({ sessionId: "ses_root" }).label), "1 subagent · ~ 4.0 tok/s");
+  assert.equal(norm(h.pills[0].show({ sessionId: "ses_root" }).label), "1 subagent · ~ 4.0 tok/s");
   h.dispose();
 });
 
@@ -1499,40 +1529,26 @@ test("invalidates memoized inline and panel views when the active server changes
   h.dispose();
 });
 
-test("keeps the main pill label fixed-width across speeds and locales", (t) => {
+test("pill capsule formats speed with one decimal and locale separator", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
   const h = classic(createHarness());
-  const labels = new Set();
-  const visible = new Set();
-  const widths = [];
   const samples = h.stores.get("samples");
   const cases = [
-    [40, 10000, "~ 4.0 tok/s"],
+    [40, 10000, "~4.0 tok/s"],
     [1234, 10000, "~123.4 tok/s"],
-    [1111, 10000, "~111.1 tok/s"],
-    [4444, 10000, "~444.4 tok/s"],
     [9999, 10000, "~999.9 tok/s"],
   ];
   for (const [tokens, ms, expected] of cases) {
     samples.Set([{ t: T0 - 60000, tokens, ms, model: "openai/gpt-6.3-astra", id: "x" + tokens }]);
-    const label = h.pills[0].show({ sessionId: "ses_1" }).label;
-    assert.ok(label.includes("\u200b"), "glyphs are isolated with zero-width separators");
-    labels.add(label);
-    visible.add(norm(label));
-    widths.push(labelNumberWidth(label));
-    assert.equal(norm(label), expected);
+    const parts = pillTexts(capsuleNode(h, "ses_1"));
+    assert.equal(parts.length, 1);
+    assert.ok(!parts[0].includes("\u200b"), "speed text is not padded with zero-width separators");
+    assert.equal(norm(parts[0]), expected);
   }
-  assert.equal(labels.size, cases.length);
-  assert.equal(visible.size, cases.length);
-  assert.ok(Math.max(...widths) - Math.min(...widths) < 0.3, "rendered width must stay within a subpixel range");
-
   h.i18n.setLocale("es");
   samples.Set([{ t: T0 - 60000, tokens: 1234, ms: 10000, model: "openai/gpt-6.3-astra", id: "es1" }]);
-  const spanishLabel = h.pills[0].show({ sessionId: "ses_1" }).label;
-  assert.equal(norm(spanishLabel), "~123,4 tok/s");
-  widths.push(labelNumberWidth(spanishLabel));
-  assert.ok(Math.max(...widths) - Math.min(...widths) < 0.3);
+  assert.equal(norm(pillTexts(capsuleNode(h, "ses_1"))[0]), "~123,4 tok/s");
   h.dispose();
 });
 
@@ -1544,7 +1560,7 @@ test("pill menu shows the full model and last-hour average on wrapped lines", (t
   h.stores.get("samples").Set([
     { t: T0 - 10 * 60000, tokens: 3000, ms: 60000, model: longModel, id: "long" },
   ]);
-  const tree = menuTree(h, 0, "ses_1");
+  const tree = pillPopoverTree(h, "ses_1");
   const text = collectText(tree).join("\n");
   assert.ok(text.includes(longModel), "full model name must be present");
   assert.match(text, /50 tok\/s/);
@@ -1582,9 +1598,9 @@ test("inline tok/s shows below the message and clears the prompt speed", (t) => 
   t.mock.timers.tick(500);
   h.emit("session.text.delta", { sessionID: "sub_m", assistantMessageID: "sub_m1", delta: "12345678" });
 
+  assert.equal(capsuleNode(h, "ses_1"), null);
   assert.equal(h.pills[0].show({ sessionId: "ses_1" }), null);
-  assert.equal(h.pills[1].show({ sessionId: "ses_1" }), null);
-  assert.equal(h.slots[1].render(h.view, { sessionId: "ses_1", server: "local" }), null);
+  assert.equal(toolbarSlot(h).render(h.view, { sessionId: "ses_1", server: "local" }), null);
   const node = h.slots[0].render(h.view, { sessionId: "ses_1", messageId: "root_msg", completed: false });
   assert.equal(node.type, "text");
   assert.equal(node.props.pin, undefined);
@@ -1593,7 +1609,7 @@ test("inline tok/s shows below the message and clears the prompt speed", (t) => 
 
   settings.Set({ ...settings.Get(), inline: false });
   assert.equal(h.slots[0].render(h.view, { sessionId: "ses_1", messageId: "root_msg", completed: false }), null);
-  assert.ok(h.slots[1].render(h.view, { sessionId: "ses_1", server: "local" }));
+  assert.ok(toolbarSlot(h).render(h.view, { sessionId: "ses_1", server: "local" }));
   h.dispose();
 });
 
@@ -1687,7 +1703,7 @@ test("toolbar keeps a weighted session average through idle time, rotation and r
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: makeT0() });
   const shared = {};
   const h = createHarness(shared);
-  const slot = h.slots[1];
+  const slot = toolbarSlot(h);
   assert.equal(slot.at, "composer.toolbar");
   const show = (sessionId = "ses_1", server) => slot.render(h.view, { sessionId, server });
   assert.equal(slot.render(h.view, {}), null);
@@ -1711,7 +1727,7 @@ test("toolbar keeps a weighted session average through idle time, rotation and r
   assert.deepEqual(collectText(show()), ["40 tok/s"]);
   h.dispose();
   const next = createHarness(shared);
-  assert.deepEqual(collectText(next.slots[1].render(next.view, { sessionId: "ses_1" })), ["40 tok/s"]);
+  assert.deepEqual(collectText(toolbarSlot(next).render(next.view, { sessionId: "ses_1" })), ["40 tok/s"]);
   next.dispose();
 });
 
@@ -1720,18 +1736,18 @@ test("old defaults migrate and the panel can swap the toolbar for pills independ
   const h = createHarness();
   h.stores.get("settings").Set({ pill: true, minimal: false, windowHours: 24 });
   const props = { sessionId: "ses_1" };
-  const show = () => h.slots[1].render(h.view, props);
+  const show = () => toolbarSlot(h).render(h.view, props);
   h.stores.get("averages").Set([{ key: "local:local", ms: 0, tokens: 10 }, null]);
   assert.equal(show(), null);
   finishStep(h, t, {}, 50, 1000);
   assert.deepEqual(collectText(show()), ["50 tok/s"]);
-  assert.equal(h.pills[0].show(props), null);
+  assert.equal(capsuleNode(h, "ses_1"), null);
   const panel = h.panels[0].render(h.view, { ...props, width: 440, placement: "side" });
   const toggle = findNodes(panel, (n) => n.props?.key === "tps-history-panel-pill")[0];
   assert.equal(toggle.props.checked, false);
   toggle.props.onChange({ checked: true });
   assert.equal(show(), null);
-  assert.ok(h.pills[0].show(props));
+  assert.ok(capsuleNode(h, "ses_1"));
   assert.equal(h.stores.get("settings").Get().minimal, undefined);
   assert.equal(h.stores.get("settings").Get().interval, 3600);
   assert.equal(h.stores.get("settings").Get().quota, true);
@@ -1804,7 +1820,7 @@ test("folding all secondary sections uses hover headers and persists without hid
 test("prompt switches between live and measured speeds, including tool pauses and failures", (t) => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: makeT0() });
   const h = createHarness();
-  const show = () => collectText(h.slots[1].render(h.view, { sessionId: "ses_1", server: "sidecar" }));
+  const show = () => collectText(toolbarSlot(h).render(h.view, { sessionId: "ses_1", server: "sidecar" }));
   const stream = (msg) => {
     startStep(h, { msg });
     firstToken(h, { msg });
@@ -1814,7 +1830,7 @@ test("prompt switches between live and measured speeds, including tool pauses an
   assert.deepEqual(show(), []);
   stream("first");
   assert.ok(h.withdrawing.includes("session-average"));
-  assert.equal(h.slots.length, 2);
+  assert.equal(h.slots.length, 3);
   const inline = () => h.slots[0].render(h.view, { sessionId: "ses_1", messageId: "first" });
   assert.equal(inline(), null);
   const page = h.settingsPages[0].render(h.view, {});
@@ -1822,7 +1838,7 @@ test("prompt switches between live and measured speeds, including tool pauses an
   assert.equal(toggle.props.checked, false);
   toggle.props.onChange({ checked: true });
   assert.deepEqual(collectText(inline()), ["~4 tok/s"]);
-  assert.equal(h.slots[1].render(h.view, { sessionId: "ses_1", server: "sidecar" }), null);
+  assert.equal(toolbarSlot(h).render(h.view, { sessionId: "ses_1", server: "sidecar" }), null);
   toggle.props.onChange({ checked: false });
   assert.equal(inline(), null);
   assert.deepEqual(show(), ["~4 tok/s"]);
@@ -1862,7 +1878,7 @@ test("Go quota sits left of speed with warning/danger colors, pulse and opt-out"
     },
   };
   const h = createHarness(shared);
-  const tree = () => h.slots[1].render(h.view, { sessionId: "ses_1" });
+  const tree = () => toolbarSlot(h).render(h.view, { sessionId: "ses_1" });
   const show = () => collectText(tree());
   const nodes = () => findNodes(tree(), (n) => n.type === "text");
   finishStep(h, t, {}, 20, 1000);
@@ -1961,7 +1977,7 @@ test("inline mode moves quota beside live tok/s and clears the prompt", (t) => {
   firstToken(h, { ts: T0 + 1000 });
   t.mock.timers.tick(500);
   h.emit("session.text.delta", { sessionID: "ses_1", assistantMessageID: "msg_1", delta: "12345678" });
-  assert.equal(h.slots[1].render(h.view, { sessionId: "ses_1", server: "local" }), null);
+  assert.equal(toolbarSlot(h).render(h.view, { sessionId: "ses_1", server: "local" }), null);
   const node = h.slots[0].render(h.view, { sessionId: "ses_1", messageId: "msg_1", completed: false });
   assert.ok(reads > 0);
   assert.equal(node.type, "row");
@@ -1976,7 +1992,7 @@ test("inline mode moves quota beside live tok/s and clears the prompt", (t) => {
   h.dispose();
 });
 
-test("pill style carries quota on the left with warning tone and menu details", (t) => {
+test("pill capsule uses prompt quota colors, faint separators and opens the detail popover", (t) => {
   const T0 = makeT0();
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
   const go = {
@@ -1992,24 +2008,54 @@ test("pill style carries quota on the left with warning tone and menu details", 
   const settings = h.stores.get("settings");
   settings.Set({ ...settings.Get(), inline: false, pill: true });
   finishStep(h, t, {}, 50, 1000);
-  const pill = h.pills[0].show({ sessionId: "ses_1" });
-  assert.match(norm(pill.label), /^40 ?% 5h · 82 ?% 7d · 50 ?% 30d · ~ 50\.0 tok\/s$/);
-  assert.equal(pill.tone, "warning");
-  const menu = menuTree(h, 0, "ses_1");
+  const capsule = capsuleNode(h, "ses_1");
+  assert.ok(capsule);
+  assert.equal(capsule.props.role, "button");
+  assert.equal(capsule.props.fill, "surface-1");
+  assert.equal(capsule.props.radius, 16);
+  assert.equal(capsule.props.border, "border-weak");
+  assert.equal(capsule.props.gap, 10);
+  assert.deepEqual(pillTexts(capsule).map(norm), ["~50.0 tok/s", "40% 5h", "82% 7d", "50% 30d"]);
+  const allText = collectText(capsule);
+  assert.deepEqual(allText, ["~50.0 tok/s", "40% 5h", " · ", "82% 7d", " · ", "50% 30d"]);
+  assert.ok(!norm(allText[1]).startsWith("·"), "quota has no leading separator");
+  const quotaRow = findNodes(capsule, (n) => n.type === "row" && n.props.gap === 0)[0];
+  assert.ok(quotaRow);
+  assert.equal(quotaRow.children.length, 5);
+  const texts = findNodes(capsule, (n) => n.type === "text");
+  const short = texts.find((n) => n.children[0] === "40% 5h");
+  const week = texts.find((n) => n.children[0] === "82% 7d");
+  const month = texts.find((n) => n.children[0] === "50% 30d");
+  const separators = texts.filter((n) => n.children[0] === " · ");
+  assert.equal(short.props.color, "text-weaker");
+  assert.equal(week.props.color, "status-warning");
+  assert.equal(month.props.color, "text-weaker");
+  assert.equal(separators.length, 2);
+  assert.ok(separators.every((n) => n.props.color === "text-faint"));
+  // The capsule opens the detail popover anchored to itself.
+  capsule.props.onPress();
+  assert.equal(h.popoverCalls.length, 1);
+  assert.equal(h.popoverCalls[0].id, "pill-details");
+  assert.equal(h.popoverCalls[0].anchorKey, "tps-pill-capsule");
+  assert.equal(h.popoverCalls[0].data.sessionId, "ses_1");
+  const menu = pillPopoverTree(h, "ses_1");
+  assert.equal(menu.props.fill, "surface-1");
+  assert.equal(menu.props.radius, 10);
+  assert.equal(menu.props.shadow, "floating");
   const menuTextValue = collectText(menu).join("\n");
   assert.match(menuTextValue, /Subscription quota/);
   assert.match(menuTextValue, /40% 5h/);
   assert.match(menuTextValue, /82% 7d/);
   assert.match(menuTextValue, /50% 30d/);
   assert.ok(findNodes(menu, (n) => n.type === "text" && n.children[0] === "82% 7d" && n.props.color === "status-warning").length);
-  // Exhausted turns red; the toggle removes quota from pill and menu.
+  // Exhausted turns red; the toggle removes quota from capsule and popover.
   go.weekly.percent = 100;
-  assert.equal(h.pills[0].show({ sessionId: "ses_1" }).tone, "danger");
+  const redCapsule = capsuleNode(h, "ses_1");
+  const redWeek = findNodes(redCapsule, (n) => n.type === "text" && n.children[0] === "100% 7d")[0];
+  assert.equal(redWeek.props.color, "status-danger");
   settings.Set({ ...settings.Get(), quota: false });
-  const off = h.pills[0].show({ sessionId: "ses_1" });
-  assert.equal(norm(off.label), "~ 50.0 tok/s");
-  assert.equal(off.tone, undefined);
-  assert.doesNotMatch(menuText(h, 0, "ses_1"), /Subscription quota/);
+  assert.deepEqual(pillTexts(capsuleNode(h, "ses_1")).map(norm), ["~50.0 tok/s"]);
+  assert.doesNotMatch(pillPopoverText(h, "ses_1"), /Subscription quota/);
   h.dispose();
 });
 
@@ -2030,6 +2076,7 @@ test("model and interval rows expand provider and range details with an L connec
   assert.ok(!text.includes("openai/gpt-5"));
   const modelRow = findNodes(tree, (n) => n.type === "row" && n.props.role === "button" && /claude-opus-5\.5/.test(n.props.label || ""))[0];
   assert.ok(modelRow);
+  assert.equal(findNodes(modelRow, (n) => n.type === "icon").length, 0);
   modelRow.props.onPress();
   tree = render();
   text = collectText(tree);
@@ -2171,7 +2218,7 @@ test("falls back to the Go usage API with the provider key when host usage is si
     },
   };
   const h = createHarness(shared);
-  const tree = () => h.slots[1].render(h.view, { sessionId: "ses_1" });
+  const tree = () => toolbarSlot(h).render(h.view, { sessionId: "ses_1" });
   finishStep(h, t, {}, 20, 1000);
   assert.deepEqual(collectText(tree()), ["20 tok/s"]);
   await new Promise((resolve) => setImmediate(resolve));
@@ -2189,5 +2236,44 @@ test("falls back to the Go usage API with the provider key when host usage is si
   for (const [, store] of h.stores) {
     assert.ok(!JSON.stringify(store.Get()).includes("go-test-key"), "provider key must never be persisted");
   }
+  h.dispose();
+});
+
+test("panel header shows context cache usage percent and used / model total", (t) => {
+  const T0 = makeT0();
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: T0 });
+  const shared = { modelInfo: { contextLimit: 200000 } };
+  const h = createHarness(shared);
+  h.addSession({
+    id: "ses_1", serverId: "local", version: 1, usageCreated: T0,
+    usage: { input: 20000, cacheRead: 30000, cacheWrite: 5000, output: 0, reasoning: 0 },
+    usageProviderId: "opencode-go", usageModelId: "deepseek-v4.1-flash",
+  });
+  const render = () => h.panels[0].render(h.view, { sessionId: "ses_1", width: 440, placement: "side" });
+  let tree = render();
+  let text = collectText(tree);
+  assert.ok(text.includes("Current session"));
+  assert.ok(text.includes("28%"));
+  assert.ok(text.includes("55k / 200k"));
+  let row = findNodes(tree, (n) => n.type === "row" && n.props.key === "tps-context-usage")[0];
+  assert.ok(row);
+  assert.match(row.props.help, /Context used: 28% · 55,000 \/ 200,000 tokens/);
+  assert.equal(findNodes(row, (n) => n.type === "progressCircle")[0].props.percentage, 28);
+  // Session usage refreshes the percent and compact detail.
+  const session = h.sessions.list[0];
+  session.version = 2;
+  session.usage = { input: 80000, cacheRead: 20000, cacheWrite: 0, output: 0, reasoning: 0 };
+  session.usageCreated = T0 + 60000;
+  h.sessions.changed.Fire();
+  tree = render();
+  text = collectText(tree);
+  assert.ok(text.includes("50%"));
+  assert.ok(text.includes("100k / 200k"));
+  // Missing usage hides the indicator.
+  session.version = 3;
+  session.usage = undefined;
+  h.sessions.changed.Fire();
+  tree = render();
+  assert.equal(findNodes(tree, (n) => n.props?.key === "tps-context-usage").length, 0);
   h.dispose();
 });

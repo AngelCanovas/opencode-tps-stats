@@ -112,5 +112,6 @@
   "panel.compactionNever": "Nessuna compattazione registrata",
   "panel.compactionTokens": "Token usati: {{value}}",
   "panel.compactionCost": "Costo: ${{value}}",
-  "quota.month": "{{percent}}% 30g"
+  "quota.month": "{{percent}}% 30g",
+  "panel.contextUsed": "Contesto usato: {{percent}}% · {{used}} / {{limit}} token"
 }

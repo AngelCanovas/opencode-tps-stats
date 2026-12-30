@@ -108,5 +108,6 @@
   "panel.compactionNever": "圧縮の記録はありません",
   "panel.compactionTokens": "使用トークン: {{value}}",
   "panel.compactionCost": "コスト: ${{value}}",
-  "quota.month": "{{percent}}% 30日"
+  "quota.month": "{{percent}}% 30日",
+  "panel.contextUsed": "コンテキスト使用: {{percent}}% · {{used}} / {{limit}} トークン"
 }

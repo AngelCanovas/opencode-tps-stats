@@ -108,5 +108,6 @@
   "panel.compactionNever": "尚無壓縮記錄",
   "panel.compactionTokens": "已用權杖：{{value}}",
   "panel.compactionCost": "費用：${{value}}",
-  "quota.month": "{{percent}}% 30天"
+  "quota.month": "{{percent}}% 30天",
+  "panel.contextUsed": "已用上下文：{{percent}}% · {{used}} / {{limit}} 權杖"
 }

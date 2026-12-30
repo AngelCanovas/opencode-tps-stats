@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.4.2] — 2026-12-30
+
+### Changed
+
+- Removed the leading icon from model rows in **By model** (panel and interval detail dialog); interval, compaction and provider detail icons remain.
+- **Pill capsule and quota styling:** the speed pill now renders a native-look capsule in the composer `before` slot so each quota window uses the same shaded normal, yellow warning (>75%) and red exhausted colors as the prompt, with `%` attached to each number, faint `·` separators, no leading `·` and a wider gap between speed and quota (`~50.0 tok/s   68% 5h · 82% 7d · 50% 30d`). Clicking opens a styled detail popover anchored to the capsule; refreshed `pill-detail.png` shows the capsule, popover and realistic seeded data.
+- **Panel header context usage:** shows the context cache usage percentage (progress circle + rounded percent) and compact `used / model total` (e.g. `28% · 55k / 200k`) on the right of the header, using session last-step usage and model context limit like the Context tab; hidden while usage/limit is unavailable.
+
 ## [1.4.1] — 2026-12-30
 
 ### Fixed

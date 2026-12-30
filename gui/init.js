@@ -60,6 +60,8 @@ module.exports = plugin.defineWindow((ctx) => {
   const Composer = ctx.GetService("Composer");
   const Http = ctx.GetService("Http");
   const Sessions = ctx.GetService("Sessions");
+  const Models = ctx.GetService("Models");
+  const Popover = ctx.GetService("Popover");
   const I18n = ctx.GetService("I18n");
   const Store = ctx.GetService("Store");
   const Layout = ctx.GetService("Layout");
@@ -473,14 +475,18 @@ module.exports = plugin.defineWindow((ctx) => {
     }
   });
 
+  function quotaText(part, base) {
+    const color = part.level === 2 ? "status-danger" : part.level === 1 ? "status-warning" : (base.color || "text-weaker");
+    return ui.text(part.text, {
+      ...base, color, opacity: quotaFlash[part.key] == null ? 1 : quotaFlash[part.key], tabular: true, noWrap: true,
+    });
+  }
+
   function quotaNodes(parts, base, separator) {
     const nodes = [];
     parts.forEach((part, index) => {
       if (index > 0) nodes.push(ui.text(" · ", separator || { ...MICRO, color: "text-weaker", noWrap: true }));
-      const color = part.level === 2 ? "status-danger" : part.level === 1 ? "status-warning" : (base.color || "text-weaker");
-      nodes.push(ui.text(part.text, {
-        ...base, color, opacity: quotaFlash[part.key] == null ? 1 : quotaFlash[part.key], tabular: true, noWrap: true,
-      }));
+      nodes.push(quotaText(part, base));
     });
     return nodes;
   }
@@ -900,6 +906,7 @@ module.exports = plugin.defineWindow((ctx) => {
     Sessions.Changed.Connect(() => {
       childrenIndex = null;
       parentIndex = null;
+      changed.Fire();
     });
   }
   if (Servers && Servers.Changed && typeof Servers.Changed.Connect === "function") {
@@ -1177,6 +1184,52 @@ module.exports = plugin.defineWindow((ctx) => {
     return I18n.T("rate", { value: I18n.Number(n, { style: "decimal", maxFraction: 1 }) });
   }
 
+  function compactTokens(n) {
+    if (!Number.isFinite(n)) return I18n.T("value.none");
+    const abs = Math.abs(n);
+    if (abs >= 1000000) return `${I18n.Number(n / 1000000, { maxFraction: abs >= 10000000 ? 0 : 1 })}M`;
+    if (abs >= 10000) return `${I18n.Number(n / 1000, { maxFraction: 0 })}k`;
+    if (abs >= 1000) return `${I18n.Number(n / 1000, { maxFraction: 1 })}k`;
+    return I18n.Number(n);
+  }
+
+  function contextUsage(sid, server) {
+    if (!isId(sid)) return null;
+    let session = null;
+    try {
+      session = Sessions && typeof Sessions.Get === "function" ? Sessions.Get(sid, server) : null;
+    } catch { return null; }
+    const u = session && session.usage;
+    if (!u || typeof u !== "object") return null;
+    const num = (v) => (Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
+    const used = num(u.input) + num(u.cacheRead) + num(u.cacheWrite);
+    if (!(used > 0)) return null;
+    let limit = 0;
+    try {
+      const provider = session.usageProviderId || session.providerId;
+      const model = session.usageModelId || session.modelId;
+      const info = provider && model && Models && typeof Models.Get === "function" ? Models.Get(provider, model) : null;
+      if (info && Number.isFinite(info.contextLimit) && info.contextLimit > 0) limit = Math.floor(info.contextLimit);
+    } catch {}
+    if (!(limit > 0)) return null;
+    return { used, limit, pct: Math.round((used / limit) * 100) };
+  }
+
+  function contextStamp(sid, server) {
+    if (!isId(sid)) return "";
+    let session = null;
+    try {
+      session = Sessions && typeof Sessions.Get === "function" ? Sessions.Get(sid, server) : null;
+    } catch { return ""; }
+    if (!session) return "";
+    const u = session.usage || {};
+    return [
+      session.version || 0, session.usageCreated || 0,
+      u.input || 0, u.cacheRead || 0, u.cacheWrite || 0,
+      session.usageProviderId || session.providerId || "", session.usageModelId || session.modelId || "",
+    ].join(":");
+  }
+
   let decimalCache = { id: "", sep: "." };
   const padCache = new Map();
   function padSpaces(target) {
@@ -1207,15 +1260,27 @@ module.exports = plugin.defineWindow((ctx) => {
     return best;
   }
 
-  function fixedRate(n) {
-    if (n == null || !Number.isFinite(n)) return rate(n);
+  function decimalSeparator() {
     const id = I18n.Locale().id;
     if (decimalCache.id !== id) {
       const sample = I18n.Number(1.5, { maxFraction: 1 });
       const match = String(sample).match(/[^0-9]/);
       decimalCache = { id, sep: match ? match[0] : "." };
     }
-    const sep = decimalCache.sep;
+    return decimalCache.sep;
+  }
+
+  function pillRate(n) {
+    if (n == null || !Number.isFinite(n)) return rate(n);
+    const sep = decimalSeparator();
+    let text = I18n.Number(Math.round(n * 10) / 10, { style: "decimal", maxFraction: 1 });
+    if (!text.includes(sep)) text += sep + "0";
+    return I18n.T("rate", { value: text });
+  }
+
+  function fixedRate(n) {
+    if (n == null || !Number.isFinite(n)) return rate(n);
+    const sep = decimalSeparator();
     const rounded = Math.round(n * 10) / 10;
     let text = I18n.Number(rounded, { style: "decimal", maxFraction: 1 });
     if (!text.includes(sep)) text += sep + "0";
@@ -1233,23 +1298,6 @@ module.exports = plugin.defineWindow((ctx) => {
     const deficit = PAD_TARGET + (Math.max(3, integer.length) + 1) * 0.17 - actual;
     const spaced = ZWSP + cells.join(ZWSP);
     return I18n.T("rate", { value: spaced }) + padSpaces(deficit);
-  }
-
-  function fixedPercent(percent) {
-    const text = I18n.Number(percent, { maxFraction: 0 });
-    const blanks = Math.max(0, 3 - text.length);
-    const cells = [..."\u00a0".repeat(blanks), ...text];
-    let actual = blanks * BLANK_W;
-    for (const ch of text) actual += DIGIT_W[ch.charCodeAt(0) - 48];
-    const deficit = PAD_TARGET + 3 * 0.17 - actual;
-    return ZWSP + cells.join(ZWSP) + ZWSP + padSpaces(deficit);
-  }
-
-  function fixedQuota(parts) {
-    return parts.map((part, index) => {
-      const prefix = index ? " · " : "";
-      return prefix + I18n.T(`quota.${part.key}`, { percent: fixedPercent(part.percent) });
-    }).join("");
   }
 
   function steps(n) {
@@ -1394,12 +1442,15 @@ module.exports = plugin.defineWindow((ctx) => {
             onPress: view.Handler(() => Layout.OpenPanel("main")),
           }, [ui.text(I18n.T("pill.open"), { ...LINE })]),
         );
-        return ui.col({ w: "full", p: 4 }, items);
+        return ui.col({
+          w: 320, p: 4, radius: 10, fill: "surface-1", border: "border-weak", borderWidth: 0.5,
+          shadow: "floating",
+        }, items);
       },
     );
   }
 
-  function pillView(props) {
+  function pillCapsule(view, props) {
     changed.Version();
     settings.Version();
     const curSettings = getSettings();
@@ -1411,15 +1462,35 @@ module.exports = plugin.defineWindow((ctx) => {
     const value = cur != null ? cur : recent.avg;
     const quota = quotaFor(activeServerKey());
     if (value == null && !quota.text) return null;
-    const speedLabel = value == null ? "" : I18n.T("pill.liveLabel", { value: fixedRate(value) });
+    const speedLabel = value == null ? "" : I18n.T("pill.liveLabel", { value: pillRate(value) });
     const speedTitle = value == null ? ""
       : cur != null ? I18n.T("pill.liveTitle", { value: rate(cur) }) : I18n.T("pill.avgTitle", { value: rate(recent.avg) });
-    const worst = Math.max(0, ...quota.parts.map((part) => part.level));
-    return {
-      label: [quota.parts.length ? fixedQuota(quota.parts) : "", speedLabel].filter(Boolean).join(" · "),
-      title: [quota.text, speedTitle].filter(Boolean).join(" · "),
-      ...(worst === 2 ? { tone: "danger" } : worst === 1 ? { tone: "warning" } : {}),
-    };
+    const title = [speedTitle, quota.text].filter(Boolean).join(" · ");
+    const children = [];
+    if (speedLabel) {
+      children.push(ui.text(speedLabel, {
+        ...SUB, color: "text-base", tabular: true, noWrap: true, shrink: false,
+      }));
+    }
+    if (quota.parts.length) {
+      const parts = quotaNodes(
+        quota.parts,
+        { ...SUB, color: "text-weaker" },
+        { ...SUB, color: "text-faint", noWrap: true },
+      );
+      children.push(ui.row({ gap: 0, align: "center", shrink: false }, parts));
+    }
+    const capsule = ui.row({
+      key: "tps-pill-capsule", h: 32, px: 12, gap: 10, align: "center", radius: 16,
+      fill: "surface-1", border: "border-weak", borderWidth: 1,
+      hover: "surface-hover", hoverTransition: "instant", cursor: "pointer",
+      role: "button", label: title, help: title, shrink: true,
+      onPress: view.Handler(() => Popover.Toggle({
+        id: "pill-details", anchorKey: "tps-pill-capsule", triggerKey: "tps-pill-capsule",
+        side: "top", align: "start", gap: 8, data: { sessionId: sid || "" },
+      })),
+    }, children);
+    return ui.row({ w: "full", align: "center", justify: "start" }, [capsule]);
   }
 
   function disclosure(view, id, hint, render) {
@@ -1541,7 +1612,7 @@ module.exports = plugin.defineWindow((ctx) => {
         section(byModel(start, end).map((m) => {
           const parts = modelParts(m.model);
           return {
-            id: `dialog-model:${m.model}`, icon: "models", label: parts.name, value: rate(m.avg),
+            id: `dialog-model:${m.model}`, label: parts.name, value: rate(m.avg),
             detail: I18n.T("panel.rowDetail", { steps: steps(m.count), tokens: I18n.Number(m.tokens) }),
             expand: !!parts.provider,
             details: parts.provider ? [
@@ -2008,7 +2079,16 @@ module.exports = plugin.defineWindow((ctx) => {
       id: "interval", title: I18n.T("chart.details"), size: "normal", render: intervalDialog,
     }));
     mountToolbar();
-    registrations.push(ctx.AddComposerPill({ id: "speed", order: 100, show: pillView, renderMenu: pillMenu }));
+    registrations.push(ctx.AddPopover({
+      id: "pill-details",
+      title: I18n.T("panel.title"),
+      render: (view, props) => pillMenu(view, { sessionId: props && props.data && props.data.sessionId }),
+    }));
+    registrations.push(ctx.AddSlot({
+      id: "speed-capsule",
+      at: "composer.before",
+      render: (view, props) => pillCapsule(view, props),
+    }));
     registrations.push(ctx.AddComposerPill({ id: "subagents", order: 99, show: subagentPillView, renderMenu: subagentPillMenu }));
     registrations.push(
       ctx.AddPanel({
@@ -2025,7 +2105,7 @@ module.exports = plugin.defineWindow((ctx) => {
           const active = activeServerKey();
           return view.Memo(
             "tps-history-panel",
-            `${active}:${sid}:${compact}:${mobile}:${chartChanged.Version()}:${detailsChanged.Version()}:${changed.Version()}:${samples.Version()}:${settings.Version()}:${I18n.Locale().id}`,
+            `${active}:${sid}:${compact}:${mobile}:${contextStamp(sid, active)}:${chartChanged.Version()}:${detailsChanged.Version()}:${changed.Version()}:${samples.Version()}:${settings.Version()}:${I18n.Locale().id}`,
             () => {
               const curSettings = getSettings();
               const summary = liveSummary(sid);
@@ -2045,7 +2125,29 @@ module.exports = plugin.defineWindow((ctx) => {
                   ...SUB, color: "text-weaker", noWrap: true, shrink: true,
                 }));
               }
-              const body = [ui.row({ w: "full", align: "center", gap: 7 }, header)];
+              const context = contextUsage(sid, active);
+              const headerRow = ui.row({ w: "full", align: "center", gap: 7 }, [
+                ...header,
+                ui.box({ grow: 1 }),
+                context && ui.row({
+                  key: "tps-context-usage", align: "center", gap: 5, shrink: false,
+                  help: I18n.T("panel.contextUsed", {
+                    percent: I18n.Number(context.pct), used: I18n.Number(context.used), limit: I18n.Number(context.limit),
+                  }),
+                }, [
+                  ui.progressCircle({
+                    appearance: "indicator", size: 14, strokeWidth: 2,
+                    percentage: Math.max(0, Math.min(100, context.pct)), overlay: "surface-press",
+                  }),
+                  ui.text(`${I18n.Number(context.pct)}%`, {
+                    ...SUB, weight: "medium", tabular: true, color: "text-muted", noWrap: true,
+                  }),
+                  ui.text(`${compactTokens(context.used)} / ${compactTokens(context.limit)}`, {
+                    ...MICRO, tabular: true, color: "text-weaker", noWrap: true,
+                  }),
+                ]),
+              ].filter(Boolean));
+              const body = [headerRow];
               body.push(ui.row({ w: "full", align: "center", justify: "between", gap: 6 }, [
                 ui.text(I18n.T("settings.interval.title"), { ...SUB, shrink: true, minW: 0, truncate: true }),
                 intervalControl(view, curSettings, "tps-history-panel-interval"),
@@ -2092,7 +2194,7 @@ module.exports = plugin.defineWindow((ctx) => {
                   body.push(disclosure(view, "models", I18n.T("panel.intervalHint", { interval: intervalLabel(curSettings.interval), count: I18n.Number(CHART_BUCKETS) }), () => section(models.map((m) => {
                     const parts = modelParts(m.model);
                     return {
-                      id: `model:${m.model}`, icon: "models", label: parts.name, value: rate(m.avg),
+                      id: `model:${m.model}`, label: parts.name, value: rate(m.avg),
                       detail: compact ? steps(m.count) : I18n.T("panel.rowDetail", { steps: steps(m.count), tokens: I18n.Number(m.tokens) }),
                       expand: !!parts.provider,
                       details: parts.provider ? [

@@ -112,5 +112,6 @@
   "panel.compactionNever": "Keine Komprimierungen aufgezeichnet",
   "panel.compactionTokens": "Verwendete Tokens: {{value}}",
   "panel.compactionCost": "Kosten: ${{value}}",
-  "quota.month": "{{percent}}% 30T"
+  "quota.month": "{{percent}}% 30T",
+  "panel.contextUsed": "Kontext belegt: {{percent}} % · {{used}} / {{limit}} Tokens"
 }
