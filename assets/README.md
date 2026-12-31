@@ -4,6 +4,7 @@ All images and GIFs here are rendered by the real **OpenCode Desktop** applicati
 
 | File | Shows | Data notes |
 | --- | --- | --- |
+| `overview.png` | Annotated comparison of the fixed indicator and the Token stats tab | Crops of `pill-detail.png` and `speed-panel.png` from separate demo sessions. Headings, outlines and captions are editorial annotations. The readings are unchanged. |
 | `chat-live.gif` | Default prompt (no inline chat line) updating live tok/s first next to the model selector followed by compact colored Go quota, alongside dynamic fixture messages and the composer during generation | Real streaming fixture with demo quota values (68% 5h, 82% 7d warning, 50% 30d normal) injected in a temporary copy |
 | `pill-detail.png` | Optional speed pill capsule and its detail popover: prompt-style colored quota with faint `·` separators, last-hour average, wrapped full model name, peak step and **Open stats** action | Demo history sample seeded in a temporary copy with a long model name and demo quota (68% 5h, 82% 7d warning, 50% 30d normal) |
 | `inline-chat.gif` | Optional inline live tok/s (with colored quota on its left) updating on the line below **Thinking** | Streaming fixture with inline enabled and demo quota values in a temporary copy |

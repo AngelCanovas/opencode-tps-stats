@@ -6,11 +6,13 @@
 [![GUI contract 1.22](https://img.shields.io/badge/GUI%20contract-1.22-informational)](https://opencode.ai/docs/build/plugins/gui)
 [![Languages: 9](https://img.shields.io/badge/languages-9-2ea44f)](gui/locales)
 
-See how much of your subscription you've used, how fast the model is responding, and which subagents are active without leaving the conversation.
+How much of my plan is left? Is the AI responding more slowly than usual? TPS Stats adds a **live indicator** to the conversation and a **Token stats tab** to compare models over time. You can also check which agents are active and how fast each one is working.
 
-![OpenCode Desktop streaming a reply with token speed and subscription usage beside the selected model](assets/chat-live.gif)
+![TPS Stats in OpenCode Desktop: the indicator highlights 101.5 tokens per second and 82% weekly usage. The Token stats tab charts hourly averages and breaks them down by model.](assets/overview.png)
 
-*Rendered in OpenCode Desktop with [demo usage data](assets/README.md).*
+In these [demo screenshots](assets/README.md), **101.5 tok/s** estimates how fast the AI is writing. **82% 7d** means 82% of the weekly allowance is used, leaving **18%**. The indicator shows only the usage periods reported by the provider. The chart shows 48 hours of sample history.
+
+I designed the indicator and the tab, coordinated AI agents during development, and tested the plugin in my own sessions. The plugin separates live estimates from completed measurements and keeps each provider’s quota separate. [59 automated tests](test/plugin.test.js) passed for v1.5.0 using a simulated host.
 
 ## Installation
 
@@ -42,6 +44,8 @@ Open the subagent indicator to see each active agent's speed and context usage, 
 
 By default, speed and quota sit beside the model. In **Settings → TPS Stats** or **Panel settings**, choose **Fixed speed pill above prompt** for a persistent summary, or **Live tok/s below chat message** for an inline reading.
 
+![OpenCode Desktop streaming a reply with token speed and demo subscription usage beside the selected model](assets/chat-live.gif)
+
 <details>
 <summary>Preview the fixed pill and inline mode</summary>
 
@@ -64,7 +68,7 @@ Expand a model to check its provider, compare averages by interval, or inspect a
 
 </details>
 
-All five [demo captures](assets/README.md) use the Desktop renderer. Some readings, history and subagent sessions are synthetic.
+The [demo captures](assets/README.md) use the Desktop renderer with sample usage, history and subagent sessions.
 
 ## Subscription quota
 
@@ -216,6 +220,7 @@ gui/
 test/
   plugin.test.js
 assets/
+  overview.png
   chat-live.gif / pill-detail.png
   inline-chat.gif
   speed-panel.png
